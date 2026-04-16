@@ -1,0 +1,28 @@
+[theme]
+# Primary colors
+primaryColor = "#1d4ed8"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f8fafc"
+textColor = "#0f172a"
+
+# Font
+font = "sans serif"
+
+[server]
+# Enable file watching for development
+fileWatcherType = "auto"
+enableCORS = false
+enableXsrfProtection = true
+
+[browser]
+# Disable gather usage stats
+gatherUsageStats = false
+
+[runner]
+# Faster rerun on file changes
+fastReruns = true
+
+[ui]
+# Hide the hamburger menu
+hideTopBar = false
+hideSidebarNav = false

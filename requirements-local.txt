@@ -1,0 +1,23 @@
+# Local development requirements with OpenMC support
+# For Streamlit Cloud deployment, use requirements.txt instead
+
+# Core dependencies (same as requirements.txt)
+streamlit>=1.33
+pydantic>=2.7
+PyYAML>=6.0
+pandas>=2.2
+numpy>=1.26
+scipy>=1.12
+matplotlib>=3.8
+plotly>=5.22
+
+# OpenMC - Install via conda first:
+# conda install -c conda-forge openmc
+# Then install these requirements:
+# pip install -r requirements-local.txt
+#
+# Note: OpenMC is NOT available via pip. You MUST install it via conda:
+#   conda install -c conda-forge openmc
+#
+# This file is provided for reference only. The actual OpenMC installation
+# must be done through conda as shown above.
