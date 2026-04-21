@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -22,21 +23,35 @@ from msr_em import (  # noqa: E402
     simulate_case,
     synthesize_design,
 )
+from msr_em.analysis_trace import AnalysisTrace, record_simulation_entry  # noqa: E402
+from msr_em.sensitivity import (  # noqa: E402
+    plot_sensitivity_bar,
+    plot_sensitivity_stack,
+    run_simulation_sensitivity,
+    simulation_uncertain_params,
+)
 from msr_em.exports import table_to_csv  # noqa: E402
 from msr_em.page_helpers import get_scope_payload, scope_badges, validate_scope_payload, validation_error_text  # noqa: E402
-from msr_em.ui_theme import inject_pro_theme, render_card_grid, render_hero, render_kpi_row, render_contextual_help, render_help_box  # noqa: E402
-from msr_em.plot_config import PLOTLY_CONFIG, COLOR_SCALE_CATEGORICAL, get_professional_layout  # noqa: E402
+from msr_em.plot_config import COLOR_SCALE_CATEGORICAL, PLOTLY_CONFIG, add_uncertainty_envelope  # noqa: E402
+from msr_em.ui_theme import inject_pro_theme, render_card_grid, render_contextual_help, render_help_box, render_hero, render_kpi_row  # noqa: E402
 from msr_em.help_system import render_global_help_sidebar  # noqa: E402
 
-# Inject professional theme
 inject_pro_theme()
-
-# Add global help to sidebar
 render_global_help_sidebar()
 
 
-def make_simulation_dashboard(frame: pd.DataFrame, events: list[dict[str, object]]) -> go.Figure:
-    """Create enhanced simulation dashboard with professional styling."""
+def _get_trace(ss: dict) -> AnalysisTrace:
+    if "analysis_trace_entries" not in ss:
+        ss["analysis_trace_entries"] = []
+    return AnalysisTrace.from_dict_list(ss["analysis_trace_entries"])
+
+
+def _save_trace(ss: dict, trace: AnalysisTrace) -> None:
+    ss["analysis_trace_entries"] = [e.to_dict() for e in trace.entries]
+
+
+def make_simulation_dashboard(frame: pd.DataFrame, events: list[dict]) -> go.Figure:
+    """Simulation dashboard with uncertainty envelopes and non-overlapping title/legend."""
     fig = make_subplots(
         rows=3,
         cols=1,
@@ -45,92 +60,97 @@ def make_simulation_dashboard(frame: pd.DataFrame, events: list[dict[str, object
         subplot_titles=[
             "<b>Thermal Response</b>",
             "<b>Flow and Power</b>",
-            "<b>Protection and Support Systems</b>"
+            "<b>Protection and Support Systems</b>",
         ],
     )
 
-    # Thermal response traces
-    trace_idx = 0
-    for col, name in [("fuel_temp_c", "Fuel Temperature"), ("secondary_temp_c", "Secondary Temperature"), ("headspace_pressure_bar_g", "Headspace Pressure")]:
-        if col in frame:
-            fig.add_trace(
-                go.Scatter(
-                    x=frame["time_s"],
-                    y=frame[col],
-                    name=name,
-                    line={"color": COLOR_SCALE_CATEGORICAL[trace_idx % len(COLOR_SCALE_CATEGORICAL)], "width": 2.5},
-                    mode="lines",
-                ),
-                row=1,
-                col=1,
-            )
-            trace_idx += 1
+    ci = 0
 
-    # Flow and power traces
-    for col, name in [("power_frac", "Power"), ("primary_flow_frac", "Primary Flow"), ("secondary_flow_frac", "Secondary Flow"), ("demand_frac", "Demand")]:
-        if col in frame:
+    # Row 1: Thermal traces with ±5 % envelope on continuous physical quantities
+    for col_name, name, add_env in [
+        ("fuel_temp_c", "Fuel Temperature", True),
+        ("secondary_temp_c", "Secondary Temperature", True),
+        ("headspace_pressure_bar_g", "Headspace Pressure", False),
+    ]:
+        if col_name in frame:
+            color = COLOR_SCALE_CATEGORICAL[ci % len(COLOR_SCALE_CATEGORICAL)]
+            y = frame[col_name]
+            if add_env:
+                add_uncertainty_envelope(fig, frame["time_s"], y * 1.05, y * 0.95, color, row=1, col=1)
             fig.add_trace(
-                go.Scatter(
-                    x=frame["time_s"],
-                    y=frame[col],
-                    name=name,
-                    line={"color": COLOR_SCALE_CATEGORICAL[trace_idx % len(COLOR_SCALE_CATEGORICAL)], "width": 2.5},
-                    mode="lines",
-                ),
-                row=2,
-                col=1,
+                go.Scatter(x=frame["time_s"], y=y, name=name, line={"color": color, "width": 2.5}, mode="lines"),
+                row=1, col=1,
             )
-            trace_idx += 1
+            ci += 1
 
-    # Protection system traces
-    for col, name in [("trip_latched", "Trip Latched"), ("drain_open", "Drain Open"), ("drain_fraction", "Drain Fraction"), ("heat_sink_availability", "Heat Sink"), ("offgas_health", "Off-gas Health"), ("redox_index", "Redox Index")]:
-        if col in frame:
+    # Row 2: Flow and power with ±4 % envelope on continuous quantities
+    for col_name, name, add_env in [
+        ("power_frac", "Power", True),
+        ("primary_flow_frac", "Primary Flow", True),
+        ("secondary_flow_frac", "Secondary Flow", True),
+        ("demand_frac", "Demand", False),
+    ]:
+        if col_name in frame:
+            color = COLOR_SCALE_CATEGORICAL[ci % len(COLOR_SCALE_CATEGORICAL)]
+            y = frame[col_name]
+            if add_env:
+                add_uncertainty_envelope(fig, frame["time_s"], y * 1.04, y * 0.96, color, row=2, col=1)
             fig.add_trace(
-                go.Scatter(
-                    x=frame["time_s"],
-                    y=frame[col],
-                    name=name,
-                    line={"color": COLOR_SCALE_CATEGORICAL[trace_idx % len(COLOR_SCALE_CATEGORICAL)], "width": 2.5},
-                    mode="lines",
-                ),
-                row=3,
-                col=1,
+                go.Scatter(x=frame["time_s"], y=y, name=name, line={"color": color, "width": 2.5}, mode="lines"),
+                row=2, col=1,
             )
-            trace_idx += 1
+            ci += 1
 
-    # Add event markers
+    # Row 3: Protection / state signals (no envelopes – discrete/index values)
+    for col_name, name in [
+        ("trip_latched", "Trip Latched"),
+        ("drain_open", "Drain Open"),
+        ("drain_fraction", "Drain Fraction"),
+        ("heat_sink_availability", "Heat Sink"),
+        ("offgas_health", "Off-gas Health"),
+        ("redox_index", "Redox Index"),
+    ]:
+        if col_name in frame:
+            color = COLOR_SCALE_CATEGORICAL[ci % len(COLOR_SCALE_CATEGORICAL)]
+            fig.add_trace(
+                go.Scatter(x=frame["time_s"], y=frame[col_name], name=name, line={"color": color, "width": 2.5}, mode="lines"),
+                row=3, col=1,
+            )
+            ci += 1
+
     for event in events:
         if event.get("time_s") is not None:
-            fig.add_vline(
-                x=float(event["time_s"]),
-                line_dash="dash",
-                line_color="rgba(100,116,139,0.6)",
-                line_width=2,
-            )
+            fig.add_vline(x=float(event["time_s"]), line_dash="dash", line_color="rgba(100,116,139,0.6)", line_width=2)
 
-    # Apply professional layout
     fig.update_layout(
         title={
             "text": "<b>Reduced-Order Plant Response Dashboard</b>",
-            "font": {"size": 20, "color": "#0f172a"},
-            "x": 0.02,
+            "font": {"size": 17, "color": "#0f172a"},
+            "x": 0.5,
+            "xanchor": "center",
+            "y": 0.995,
+            "yanchor": "top",
         },
         template="plotly_white",
-        height=900,
-        margin={"l": 70, "r": 40, "t": 90, "b": 70},
+        height=960,
+        # Larger top margin for figure title + first subplot title; legend moved below
+        margin={"l": 70, "r": 40, "t": 130, "b": 140},
         legend={
             "orientation": "h",
-            "yanchor": "bottom",
-            "y": 1.08,
-            "xanchor": "left",
-            "x": 0,
+            "yanchor": "top",
+            "y": -0.10,
+            "xanchor": "center",
+            "x": 0.5,
             "font": {"size": 11},
+            "bgcolor": "rgba(255,255,255,0.9)",
+            "bordercolor": "#e2e8f0",
+            "borderwidth": 1,
         },
         hovermode="x unified",
         font={"family": "Inter, sans-serif", "size": 12},
     )
 
-    fig.update_yaxes(title_text="<b>Temperature (°C) / Pressure (bar)</b>", row=1, col=1, gridcolor="#e2e8f0")
+    fig.update_yaxes(title_text="<b>Temp (°C) / Pressure (bar)</b>", row=1, col=1, gridcolor="#e2e8f0")
     fig.update_yaxes(title_text="<b>Normalized Fraction</b>", row=2, col=1, gridcolor="#e2e8f0")
     fig.update_yaxes(title_text="<b>State / Index</b>", row=3, col=1, gridcolor="#e2e8f0")
     fig.update_xaxes(title_text="<b>Time (seconds)</b>", row=3, col=1, gridcolor="#e2e8f0")
@@ -138,6 +158,41 @@ def make_simulation_dashboard(frame: pd.DataFrame, events: list[dict[str, object
     return fig
 
 
+# ── Sidebar: Analysis Trace panel ─────────────────────────────────────────────
+with st.sidebar:
+    st.markdown("---")
+    with st.expander("📋 Analysis Trace", expanded=False):
+        trace = _get_trace(st.session_state)
+        if len(trace) == 0:
+            st.caption("No runs recorded yet. Runs are logged automatically.")
+        else:
+            st.caption(f"{len(trace)} run(s) recorded in this session.")
+            df = trace.to_dataframe()
+            preview_cols = [c for c in ["timestamp", "step", "scenario", "variant_id"] if c in df.columns]
+            st.dataframe(df[preview_cols], use_container_width=True, hide_index=True)
+            st.download_button(
+                "Download trace JSON",
+                data=trace.to_json(),
+                file_name="simulation_trace.json",
+                mime="application/json",
+                use_container_width=True,
+            )
+        st.markdown("**Load previous trace**")
+        uploaded = st.file_uploader("Upload trace JSON", type="json", key="trace_upload_sim")
+        if uploaded is not None:
+            try:
+                loaded = AnalysisTrace.from_json(uploaded.read().decode())
+                _save_trace(st.session_state, loaded)
+                st.success(f"Loaded {len(loaded)} trace entries.")
+                st.rerun()
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"Could not load trace: {exc}")
+        if len(trace) > 0:
+            if st.button("Clear trace", use_container_width=True):
+                _save_trace(st.session_state, AnalysisTrace())
+                st.rerun()
+
+# ── Page content ──────────────────────────────────────────────────────────────
 render_hero(
     "Step 5: Simulation Lab",
     "Run reduced-order transient scenarios with the generated control loops, trip logic, drain behavior, and heat-removal dynamics derived from the active Step 1 scope.",
@@ -146,7 +201,6 @@ render_hero(
 
 render_contextual_help("simulation")
 
-# Demonstration Disclaimer
 st.warning("""
 ⚠️ **DEMONSTRATION PURPOSES ONLY** - This simulation lab uses reduced-order dynamic models for control system exploration
 and transient scoping. Results are NOT qualified for licensing, safety analysis, or detailed design. All transient and
@@ -208,6 +262,13 @@ config = SimulationCaseConfig(
 )
 
 frame, summary, events = simulate_case(package, config)
+
+# Auto-record to analysis trace
+entry = record_simulation_entry(package.variant_id, scenario, summary, config)
+trace = _get_trace(st.session_state)
+trace.append(entry)
+_save_trace(st.session_state, trace)
+
 dashboard = make_simulation_dashboard(frame, events)
 
 st.markdown("---")
@@ -224,7 +285,8 @@ render_kpi_row([
 st.markdown("---")
 st.plotly_chart(dashboard, use_container_width=True, config=PLOTLY_CONFIG)
 
-plot_tabs = st.tabs(["📋 Event Log", "📊 Data Preview", "💾 Downloads"])
+plot_tabs = st.tabs(["📋 Event Log", "📊 Data Preview", "📈 Analysis Trace", "💾 Downloads", "📉 Sensitivity Analysis"])
+
 with plot_tabs[0]:
     st.markdown("**Discrete Event Log**")
     st.caption("Chronological log of significant events during the transient (trips, mode changes, threshold crossings)")
@@ -233,11 +295,43 @@ with plot_tabs[0]:
         st.info("No discrete events were logged for this run.")
     else:
         st.dataframe(event_df, use_container_width=True, hide_index=True)
+
 with plot_tabs[1]:
     st.markdown("**Time-Series Data Preview**")
     st.caption(f"Showing first {show_table_rows} rows of the complete simulation history")
     st.dataframe(frame.head(show_table_rows), use_container_width=True, hide_index=True)
+
 with plot_tabs[2]:
+    st.markdown("**Analysis Run Trace**")
+    st.caption("All runs performed in this session. Download as JSON to reload in a future session.")
+    current_trace = _get_trace(st.session_state)
+    if len(current_trace) == 0:
+        st.info("No runs in trace yet.")
+    else:
+        st.dataframe(current_trace.to_dataframe(), use_container_width=True, hide_index=True)
+        col_dl, col_clr = st.columns(2)
+        col_dl.download_button(
+            "Download trace JSON",
+            data=current_trace.to_json(),
+            file_name="simulation_trace.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+        if col_clr.button("Clear trace", use_container_width=True, key="clear_trace_tab"):
+            _save_trace(st.session_state, AnalysisTrace())
+            st.rerun()
+    st.markdown("**Load previous trace**")
+    uploaded_tab = st.file_uploader("Upload trace JSON to restore", type="json", key="trace_upload_tab")
+    if uploaded_tab is not None:
+        try:
+            loaded_tab = AnalysisTrace.from_json(uploaded_tab.read().decode())
+            _save_trace(st.session_state, loaded_tab)
+            st.success(f"Loaded {len(loaded_tab)} trace entries.")
+            st.rerun()
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Could not load trace: {exc}")
+
+with plot_tabs[3]:
     st.markdown("**Export Options**")
     st.caption("Download simulation results and event logs for external analysis")
     st.download_button(
@@ -254,6 +348,108 @@ with plot_tabs[2]:
         mime="text/csv",
         use_container_width=True,
     )
+
+with plot_tabs[4]:
+    st.markdown("### Variance-Based Sensitivity Analysis")
+    st.caption(
+        "Quantifies how uncertainty in physical model parameters distributes across the transient. "
+        "Uses Latin Hypercube Sampling (LHS) with normalized squared Standardized Regression "
+        "Coefficients (SRC²) — a first-order Sobol proxy that is guaranteed to sum to 1, making "
+        "it suitable for a sensitivity-budget stacked-area chart."
+    )
+
+    all_params = simulation_uncertain_params(package)
+    param_names = [p.name for p in all_params]
+    param_labels = {p.name: f"{p.label} [{p.units}]" if p.units else p.label for p in all_params}
+
+    qoi_candidates = [
+        c for c in ["fuel_temp_c", "secondary_temp_c", "power_frac",
+                    "primary_flow_frac", "secondary_flow_frac",
+                    "headspace_pressure_bar_g", "redox_index", "radiation_index"]
+        if c in frame.columns
+    ]
+
+    with st.expander("Configure sensitivity parameters", expanded=True):
+        sa_cols = st.columns([2, 1, 1])
+        selected_names = sa_cols[0].multiselect(
+            "Uncertain parameters",
+            options=param_names,
+            default=param_names,
+            format_func=lambda n: param_labels[n],
+        )
+        qoi_col_sa = sa_cols[1].selectbox(
+            "Quantity of interest",
+            options=qoi_candidates,
+            index=0,
+            format_func=lambda c: c.replace("_", " ").title(),
+        )
+        n_samples_sa = int(sa_cols[2].number_input(
+            "LHS samples (N)",
+            min_value=max(len(selected_names) + 4, 10) if selected_names else 10,
+            max_value=300,
+            value=60,
+            step=10,
+            help="More samples → more accurate indices but longer compute time.",
+        ))
+
+        for p in all_params:
+            if p.name in (selected_names or []):
+                st.caption(f"**{p.label}**: [{p.lower:.3g}, {p.upper:.3g}] {p.units} — {p.description}")
+
+    run_sa = st.button("Run Sensitivity Analysis", type="primary", key="run_sa_sim")
+    if run_sa:
+        st.session_state.pop("sim_sensitivity_result", None)
+
+    if run_sa or "sim_sensitivity_result" in st.session_state:
+        if run_sa:
+            if not selected_names:
+                st.warning("Select at least one uncertain parameter.")
+            else:
+                sel_params = [p for p in all_params if p.name in selected_names]
+                _prog_bar_sim = st.progress(0, text="Running LHS samples…")
+                result = run_simulation_sensitivity(
+                    package, config, sel_params, qoi_col_sa, n_samples_sa,
+                    progress_cb=lambda v: _prog_bar_sim.progress(v, text=f"Sample {int(v * n_samples_sa)}/{n_samples_sa}…"),
+                )
+                _prog_bar_sim.empty()
+                if result is None:
+                    st.error("Sensitivity analysis failed — check that the selected QoI column is non-trivial for this scenario.")
+                else:
+                    st.session_state["sim_sensitivity_result"] = {
+                        "df": result,
+                        "params": sel_params,
+                        "qoi": qoi_col_sa,
+                        "n": n_samples_sa,
+                    }
+
+        cached = st.session_state.get("sim_sensitivity_result")
+        if cached is not None:
+            res_df = cached["df"]
+            res_params = cached["params"]
+            res_qoi = cached["qoi"]
+            res_n = cached["n"]
+
+            st.success(f"Sensitivity computed with N={res_n} samples. QoI: **{res_qoi.replace('_', ' ').title()}**")
+            st.plotly_chart(
+                plot_sensitivity_stack(res_df, res_params, "Simulation Lab — Sensitivity Budget", res_qoi.replace("_", " ").title()),
+                use_container_width=True, config=PLOTLY_CONFIG,
+            )
+            st.plotly_chart(
+                plot_sensitivity_bar(res_df, res_params, "Simulation Lab", res_qoi.replace("_", " ").title()),
+                use_container_width=True, config=PLOTLY_CONFIG,
+            )
+
+            with st.expander("Raw sensitivity indices (time series)"):
+                st.dataframe(res_df.round(4), use_container_width=True, hide_index=True)
+                st.download_button(
+                    "Download sensitivity CSV",
+                    data=res_df.to_csv(index=False),
+                    file_name=f"sensitivity_sim_{res_qoi}.csv",
+                    mime="text/csv",
+                    use_container_width=True,
+                )
+    else:
+        st.info("Configure the parameters above and click **Run Sensitivity Analysis** to compute the Sobol sensitivity budget.")
 
 with st.expander("Simulation summary notes"):
     for note in summary.notes:

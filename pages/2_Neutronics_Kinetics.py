@@ -25,10 +25,27 @@ from msr_em import (  # noqa: E402
     step3_scenario_label,
     synthesize_design,
 )
+from msr_em.analysis_trace import AnalysisTrace, record_step3_entry  # noqa: E402
+from msr_em.sensitivity import (  # noqa: E402
+    plot_sensitivity_bar,
+    plot_sensitivity_stack,
+    run_step3_sensitivity,
+    step3_uncertain_params,
+)
 from msr_em.page_helpers import get_scope_payload, scope_badges, validate_scope_payload, validation_error_text  # noqa: E402
 from msr_em.step3_plotly import figures_for_bundle  # noqa: E402
 from msr_em.ui_theme import inject_pro_theme, render_card_grid, render_hero, render_kpi_row, render_contextual_help, render_help_box  # noqa: E402
 from msr_em.help_system import render_global_help_sidebar  # noqa: E402
+
+
+def _get_trace(ss: dict) -> AnalysisTrace:
+    if "analysis_trace_entries" not in ss:
+        ss["analysis_trace_entries"] = []
+    return AnalysisTrace.from_dict_list(ss["analysis_trace_entries"])
+
+
+def _save_trace(ss: dict, trace: AnalysisTrace) -> None:
+    ss["analysis_trace_entries"] = [e.to_dict() for e in trace.entries]
 
 # Inject professional theme
 inject_pro_theme()
@@ -212,6 +229,10 @@ if run_clicked:
         with st.spinner("Running Step 3 analysis..."):
             bundle = run_step3_analysis(scope, package, cfg)
         st.session_state["step3_bundle"] = bundle
+        entry = record_step3_entry(package.variant_id, bundle)
+        trace = _get_trace(st.session_state)
+        trace.append(entry)
+        _save_trace(st.session_state, trace)
         st.success("Step 3 analysis completed.")
     except ValidationError as exc:
         st.error("Step 3 configuration is invalid.")
@@ -249,7 +270,7 @@ st.download_button(
     use_container_width=True,
 )
 
-tabs = st.tabs(["State point", "Flux maps", "Transient dashboard", "Precursor & chemistry", "Depletion", "Raw exports"])
+tabs = st.tabs(["State point", "Flux maps", "Transient dashboard", "Precursor & chemistry", "Depletion", "Raw exports", "📋 Analysis Trace", "📉 Sensitivity Analysis"])
 
 with tabs[0]:
     st.plotly_chart(figures["state_point_tradeoff"], use_container_width=True, config=PLOTLY_CONFIG)
@@ -294,3 +315,133 @@ with tabs[5]:
     st.text_area("Step 3 metadata JSON", metadata_json, height=280)
     st.download_button("Download transient history CSV", bundle.transient_history.to_csv(index=False), file_name=f"{package.variant_id}_step3_transient_history.csv", mime="text/csv", use_container_width=True)
     st.download_button("Download depletion history CSV", bundle.depletion_history.to_csv(index=False), file_name=f"{package.variant_id}_step3_depletion_history.csv", mime="text/csv", use_container_width=True)
+
+with tabs[6]:
+    st.markdown("**Analysis Run Trace — Neutronics & Kinetics**")
+    st.caption("All Step 3 runs recorded in this session. Shared trace also receives Simulation Lab and Step 4 entries.")
+    current_trace = _get_trace(st.session_state)
+    if len(current_trace) == 0:
+        st.info("No runs in trace. Run a Step 3 analysis to populate it.")
+    else:
+        step3_df = current_trace.to_dataframe()
+        st.dataframe(step3_df, use_container_width=True, hide_index=True)
+        col_dl, col_clr = st.columns(2)
+        col_dl.download_button(
+            "Download trace JSON",
+            data=current_trace.to_json(),
+            file_name="analysis_trace.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+        if col_clr.button("Clear trace", use_container_width=True, key="clear_trace_step3"):
+            _save_trace(st.session_state, AnalysisTrace())
+            st.rerun()
+    st.markdown("**Load previous trace**")
+    uploaded = st.file_uploader("Upload trace JSON", type="json", key="trace_upload_step3")
+    if uploaded is not None:
+        try:
+            loaded = AnalysisTrace.from_json(uploaded.read().decode())
+            _save_trace(st.session_state, loaded)
+            st.success(f"Loaded {len(loaded)} trace entries.")
+            st.rerun()
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Could not load trace: {exc}")
+
+with tabs[7]:
+    st.markdown("### Variance-Based Sensitivity Analysis — Neutronics & Kinetics")
+    st.caption(
+        "Identifies which uncertain model parameters dominate output variance across the transient. "
+        "Re-runs the Step 3 analysis N times using Latin Hypercube Sampling over the parameter "
+        "ranges below. Sensitivity indices (normalized SRC², first-order Sobol proxy) sum to 1 "
+        "at every time step, enabling a sensitivity-budget stacked-area visualization."
+    )
+    st.info("Sensitivity sweeps force **exploratory / surrogate** mode regardless of the mode used for the displayed result above.", icon="ℹ️")
+
+    all_params_s3 = step3_uncertain_params(bundle)
+    param_names_s3 = [p.name for p in all_params_s3]
+    param_labels_s3 = {p.name: f"{p.label} [{p.units}]" if p.units else p.label for p in all_params_s3}
+
+    th = bundle.transient_history
+    qoi_candidates_s3 = [
+        c for c in ["power_frac", "fuel_temp_c", "moderator_temp_c",
+                    "structure_temp_c", "secondary_temp_c",
+                    "primary_flow_frac", "secondary_flow_frac"]
+        if c in th.columns
+    ] + [c for c in th.columns if c.startswith("rho_") and c.endswith("_pcm")]
+
+    with st.expander("Configure sensitivity parameters", expanded=True):
+        sa_cols_s3 = st.columns([2, 1, 1])
+        selected_s3 = sa_cols_s3[0].multiselect(
+            "Uncertain parameters",
+            options=param_names_s3,
+            default=param_names_s3,
+            format_func=lambda n: param_labels_s3[n],
+            key="s3_sa_params",
+        )
+        qoi_s3 = sa_cols_s3[1].selectbox(
+            "Quantity of interest",
+            options=qoi_candidates_s3,
+            index=0,
+            format_func=lambda c: c.replace("_", " ").title(),
+            key="s3_sa_qoi",
+        )
+        n_sa_s3 = int(sa_cols_s3[2].number_input(
+            "LHS samples (N)",
+            min_value=max(len(selected_s3) + 4, 10) if selected_s3 else 10,
+            max_value=200,
+            value=40,
+            step=5,
+            key="s3_sa_n",
+            help="Each sample re-runs Step 3 in exploratory/surrogate mode.",
+        ))
+        for p in all_params_s3:
+            if p.name in (selected_s3 or []):
+                st.caption(f"**{p.label}**: [{p.lower:.3g}, {p.upper:.3g}]{' ' + p.units if p.units else ''} — {p.description}")
+
+    run_s3_sa = st.button("Run Sensitivity Analysis", type="primary", key="run_sa_s3")
+    if run_s3_sa:
+        st.session_state.pop("s3_sensitivity_result", None)
+
+    if run_s3_sa or "s3_sensitivity_result" in st.session_state:
+        if run_s3_sa:
+            if not selected_s3:
+                st.warning("Select at least one uncertain parameter.")
+            else:
+                sel_params_s3 = [p for p in all_params_s3 if p.name in selected_s3]
+                _prog_bar_s3 = st.progress(0, text="Running LHS samples…")
+                result_s3 = run_step3_sensitivity(
+                    scope, package, bundle.config, sel_params_s3, qoi_s3, n_sa_s3,
+                    bundle=bundle,
+                    progress_cb=lambda v: _prog_bar_s3.progress(v, text=f"Sample {int(v * n_sa_s3)}/{n_sa_s3}…"),
+                )
+                _prog_bar_s3.empty()
+                if result_s3 is None:
+                    st.error("Sensitivity analysis failed — too many failed runs or constant QoI output. Try a different scenario or QoI.")
+                else:
+                    st.session_state["s3_sensitivity_result"] = {
+                        "df": result_s3, "params": sel_params_s3, "qoi": qoi_s3, "n": n_sa_s3,
+                    }
+
+        cached_s3 = st.session_state.get("s3_sensitivity_result")
+        if cached_s3 is not None:
+            res_s3 = cached_s3
+            st.success(f"Sensitivity computed with N={res_s3['n']} samples. QoI: **{res_s3['qoi'].replace('_', ' ').title()}**")
+            st.plotly_chart(
+                plot_sensitivity_stack(res_s3["df"], res_s3["params"], "Step 3 — Sensitivity Budget", res_s3["qoi"].replace("_", " ").title()),
+                use_container_width=True, config=PLOTLY_CONFIG,
+            )
+            st.plotly_chart(
+                plot_sensitivity_bar(res_s3["df"], res_s3["params"], "Step 3", res_s3["qoi"].replace("_", " ").title()),
+                use_container_width=True, config=PLOTLY_CONFIG,
+            )
+            with st.expander("Raw sensitivity indices (time series)"):
+                st.dataframe(res_s3["df"].round(4), use_container_width=True, hide_index=True)
+                st.download_button(
+                    "Download sensitivity CSV",
+                    data=res_s3["df"].to_csv(index=False),
+                    file_name=f"step3_sensitivity_{res_s3['qoi']}.csv",
+                    mime="text/csv",
+                    use_container_width=True,
+                )
+    else:
+        st.info("Configure the parameters above and click **Run Sensitivity Analysis**.")

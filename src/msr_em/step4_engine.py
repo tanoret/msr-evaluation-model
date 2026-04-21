@@ -760,9 +760,9 @@ def _cap_temp_step(delta_c: float, dt_s: float, rate_limit_c_per_s: float) -> fl
     return _clip(delta_c, -limit, limit)
 
 
-def run_step4_analysis(scope: ScopeV1, package: PlantDesignPackage, config: Step4Config | None = None, step3_bundle: Any | None = None) -> Step4ExecutionBundle:
+def run_step4_analysis(scope: ScopeV1, package: PlantDesignPackage, config: Step4Config | None = None, step3_bundle: Any | None = None, _basis: Any | None = None) -> Step4ExecutionBundle:
     config = config or build_step4_default_config(scope)
-    basis = synthesize_step4_basis(scope, package, step3_bundle=step3_bundle)
+    basis = _basis if _basis is not None else synthesize_step4_basis(scope, package, step3_bundle=step3_bundle)
     state = _initial_state(basis, config)
     event_log: list[dict[str, Any]] = []
     warnings: list[str] = []

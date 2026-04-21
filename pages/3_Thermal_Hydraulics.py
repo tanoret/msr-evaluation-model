@@ -25,10 +25,27 @@ from msr_em import (  # noqa: E402
     step4_scenario_label,
     synthesize_design,
 )
+from msr_em.analysis_trace import AnalysisTrace, record_step4_entry  # noqa: E402
+from msr_em.sensitivity import (  # noqa: E402
+    plot_sensitivity_bar,
+    plot_sensitivity_stack,
+    run_step4_sensitivity,
+    step4_uncertain_params,
+)
 from msr_em.page_helpers import get_scope_payload, normalize_records, scope_badges, validate_scope_payload, validation_error_text  # noqa: E402
 from msr_em.step4_plotly import figures_for_bundle  # noqa: E402
 from msr_em.ui_theme import inject_pro_theme, render_card_grid, render_hero, render_kpi_row, render_contextual_help, render_help_box  # noqa: E402
 from msr_em.help_system import render_global_help_sidebar  # noqa: E402
+
+
+def _get_trace(ss: dict) -> AnalysisTrace:
+    if "analysis_trace_entries" not in ss:
+        ss["analysis_trace_entries"] = []
+    return AnalysisTrace.from_dict_list(ss["analysis_trace_entries"])
+
+
+def _save_trace(ss: dict, trace: AnalysisTrace) -> None:
+    ss["analysis_trace_entries"] = [e.to_dict() for e in trace.entries]
 
 # Inject professional theme
 inject_pro_theme()
@@ -198,6 +215,10 @@ if run_clicked:
         with st.spinner("Running Step 4 analysis..."):
             bundle = run_step4_analysis(scope, package, cfg, step3_bundle=step3_bundle)
         st.session_state["step4_bundle"] = bundle
+        entry = record_step4_entry(package.variant_id, bundle)
+        trace = _get_trace(st.session_state)
+        trace.append(entry)
+        _save_trace(st.session_state, trace)
         st.success("Step 4 analysis completed.")
     except ValidationError as exc:
         st.error("Step 4 configuration is invalid.")
@@ -235,7 +256,7 @@ st.download_button(
     use_container_width=True,
 )
 
-tabs = st.tabs(["Thermal dashboard", "Regime & hydraulics", "Phase change", "Mechanical", "Energy balance", "Raw exports"])
+tabs = st.tabs(["Thermal dashboard", "Regime & hydraulics", "Phase change", "Mechanical", "Energy balance", "Raw exports", "📋 Analysis Trace", "📉 Sensitivity Analysis"])
 
 with tabs[0]:
     st.plotly_chart(figures["thermal_dashboard"], use_container_width=True, config=PLOTLY_CONFIG)
@@ -271,3 +292,136 @@ with tabs[5]:
     st.text_area("Step 4 metadata JSON", metadata_json, height=280)
     st.download_button("Download thermal history CSV", bundle.thermal_history.to_csv(index=False), file_name=f"{package.variant_id}_step4_thermal_history.csv", mime="text/csv", use_container_width=True)
     st.download_button("Download mechanics history CSV", bundle.mechanics_history.to_csv(index=False), file_name=f"{package.variant_id}_step4_mechanics_history.csv", mime="text/csv", use_container_width=True)
+
+with tabs[6]:
+    st.markdown("**Analysis Run Trace — Thermal-Hydraulics**")
+    st.caption("All Step 4 runs recorded in this session. Shared trace also receives Simulation Lab and Step 3 entries.")
+    current_trace = _get_trace(st.session_state)
+    if len(current_trace) == 0:
+        st.info("No runs in trace. Run a Step 4 analysis to populate it.")
+    else:
+        st.dataframe(current_trace.to_dataframe(), use_container_width=True, hide_index=True)
+        col_dl, col_clr = st.columns(2)
+        col_dl.download_button(
+            "Download trace JSON",
+            data=current_trace.to_json(),
+            file_name="analysis_trace.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+        if col_clr.button("Clear trace", use_container_width=True, key="clear_trace_step4"):
+            _save_trace(st.session_state, AnalysisTrace())
+            st.rerun()
+    st.markdown("**Load previous trace**")
+    uploaded = st.file_uploader("Upload trace JSON", type="json", key="trace_upload_step4")
+    if uploaded is not None:
+        try:
+            loaded = AnalysisTrace.from_json(uploaded.read().decode())
+            _save_trace(st.session_state, loaded)
+            st.success(f"Loaded {len(loaded)} trace entries.")
+            st.rerun()
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Could not load trace: {exc}")
+
+with tabs[7]:
+    st.markdown("### Variance-Based Sensitivity Analysis — Thermal-Hydraulics")
+    st.caption(
+        "Identifies which uncertain model parameters dominate output variance across the thermal transient. "
+        "Re-runs Step 4 N times using Latin Hypercube Sampling. "
+        "Normalized SRC² indices (first-order Sobol proxy) sum to 1 at every time step."
+    )
+    st.info("Sensitivity sweeps force **exploratory** mode regardless of the mode used for the displayed result above.", icon="ℹ️")
+
+    all_params_s4 = step4_uncertain_params(bundle)
+    param_names_s4 = [p.name for p in all_params_s4]
+    param_labels_s4 = {p.name: f"{p.label} [{p.units}]" if p.units else p.label for p in all_params_s4}
+
+    th4 = bundle.thermal_history
+    qoi_candidates_s4 = [
+        c for c in [
+            "core_temp_c", "graphite_temp_c", "vessel_temp_c",
+            "primary_hot_temp_c", "primary_cold_temp_c",
+            "intermediate_hot_temp_c", "intermediate_cold_temp_c",
+            "primary_flow_kg_s", "intermediate_flow_kg_s", "secondary_flow_kg_s",
+            "freeze_plug_temp_c", "drain_tank_temp_c",
+        ]
+        if c in th4.columns
+    ]
+
+    with st.expander("Configure sensitivity parameters", expanded=True):
+        sa_cols_s4 = st.columns([2, 1, 1])
+        selected_s4 = sa_cols_s4[0].multiselect(
+            "Uncertain parameters",
+            options=param_names_s4,
+            default=param_names_s4,
+            format_func=lambda n: param_labels_s4[n],
+            key="s4_sa_params",
+        )
+        qoi_s4 = sa_cols_s4[1].selectbox(
+            "Quantity of interest",
+            options=qoi_candidates_s4 if qoi_candidates_s4 else ["core_temp_c"],
+            index=0,
+            format_func=lambda c: c.replace("_", " ").title(),
+            key="s4_sa_qoi",
+        )
+        n_sa_s4 = int(sa_cols_s4[2].number_input(
+            "LHS samples (N)",
+            min_value=max(len(selected_s4) + 4, 10) if selected_s4 else 10,
+            max_value=200,
+            value=40,
+            step=5,
+            key="s4_sa_n",
+            help="Each sample re-runs Step 4 in exploratory mode.",
+        ))
+        for p in all_params_s4:
+            if p.name in (selected_s4 or []):
+                st.caption(f"**{p.label}**: [{p.lower:.3g}, {p.upper:.3g}]{' ' + p.units if p.units else ''} — {p.description}")
+
+    run_s4_sa = st.button("Run Sensitivity Analysis", type="primary", key="run_sa_s4")
+    if run_s4_sa:
+        st.session_state.pop("s4_sensitivity_result", None)
+
+    if run_s4_sa or "s4_sensitivity_result" in st.session_state:
+        if run_s4_sa:
+            if not selected_s4:
+                st.warning("Select at least one uncertain parameter.")
+            else:
+                sel_params_s4 = [p for p in all_params_s4 if p.name in selected_s4]
+                _prog_bar_s4 = st.progress(0, text="Running LHS samples…")
+                result_s4 = run_step4_sensitivity(
+                    scope, package, bundle.config, sel_params_s4, qoi_s4, n_sa_s4,
+                    step3_bundle=step3_bundle,
+                    _basis=bundle.basis,
+                    progress_cb=lambda v: _prog_bar_s4.progress(v, text=f"Sample {int(v * n_sa_s4)}/{n_sa_s4}…"),
+                )
+                _prog_bar_s4.empty()
+                if result_s4 is None:
+                    st.error("Sensitivity analysis failed — too many failed runs or constant QoI. Try a different QoI or scenario.")
+                else:
+                    st.session_state["s4_sensitivity_result"] = {
+                        "df": result_s4, "params": sel_params_s4, "qoi": qoi_s4, "n": n_sa_s4,
+                    }
+
+        cached_s4 = st.session_state.get("s4_sensitivity_result")
+        if cached_s4 is not None:
+            res_s4 = cached_s4
+            st.success(f"Sensitivity computed with N={res_s4['n']} samples. QoI: **{res_s4['qoi'].replace('_', ' ').title()}**")
+            st.plotly_chart(
+                plot_sensitivity_stack(res_s4["df"], res_s4["params"], "Step 4 — Sensitivity Budget", res_s4["qoi"].replace("_", " ").title()),
+                use_container_width=True, config=PLOTLY_CONFIG,
+            )
+            st.plotly_chart(
+                plot_sensitivity_bar(res_s4["df"], res_s4["params"], "Step 4", res_s4["qoi"].replace("_", " ").title()),
+                use_container_width=True, config=PLOTLY_CONFIG,
+            )
+            with st.expander("Raw sensitivity indices (time series)"):
+                st.dataframe(res_s4["df"].round(4), use_container_width=True, hide_index=True)
+                st.download_button(
+                    "Download sensitivity CSV",
+                    data=res_s4["df"].to_csv(index=False),
+                    file_name=f"step4_sensitivity_{res_s4['qoi']}.csv",
+                    mime="text/csv",
+                    use_container_width=True,
+                )
+    else:
+        st.info("Configure the parameters above and click **Run Sensitivity Analysis**.")

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+import numpy as np
 import plotly.graph_objects as go
 
 # Professional color palette - Enhanced
@@ -209,6 +212,57 @@ def add_event_markers(
             annotation_text=label if i == 0 else None,
             annotation_position="top",
         )
+
+
+def _hex_to_rgba(hex_color: str, alpha: float) -> str:
+    """Convert hex color to CSS rgba string."""
+    h = hex_color.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return f"rgba({r},{g},{b},{alpha})"
+
+
+def add_uncertainty_envelope(
+    fig: go.Figure,
+    x: Any,
+    y_hi: Any,
+    y_lo: Any,
+    color_hex: str,
+    opacity: float = 0.15,
+    row: int | None = None,
+    col: int | None = None,
+) -> None:
+    """
+    Add a semi-transparent fill envelope between y_lo and y_hi.
+
+    Must be called BEFORE the main data trace so the line renders on top of the fill.
+    Uses Plotly's tonexty fill: upper bound trace first, then lower bound with fill.
+    """
+    rgba_fill = _hex_to_rgba(color_hex, opacity)
+    x_list = list(np.asarray(x).flat)
+    upper = go.Scatter(
+        x=x_list,
+        y=list(np.asarray(y_hi).flat),
+        mode="lines",
+        line={"width": 0},
+        showlegend=False,
+        hoverinfo="skip",
+    )
+    lower = go.Scatter(
+        x=x_list,
+        y=list(np.asarray(y_lo).flat),
+        mode="lines",
+        line={"width": 0},
+        fill="tonexty",
+        fillcolor=rgba_fill,
+        showlegend=False,
+        hoverinfo="skip",
+    )
+    if row is not None:
+        fig.add_trace(upper, row=row, col=col)
+        fig.add_trace(lower, row=row, col=col)
+    else:
+        fig.add_trace(upper)
+        fig.add_trace(lower)
 
 
 def create_professional_subplot_layout(
