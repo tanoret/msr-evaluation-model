@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-
 DEFAULT_SCOPE = {
     "schema_version": "scope_v1",
     "intent": {

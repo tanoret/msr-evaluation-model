@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import itertools
+from collections.abc import Sequence
 from dataclasses import dataclass
 from math import exp, pi
 from typing import Any
@@ -11,11 +13,12 @@ from scipy.optimize import minimize_scalar
 from msr_scope_v1 import ScopeV1
 
 from .models import PlantDesignPackage
+from .scenarios import REGISTRY
 from .step3_models import (
+    RUNTIME_PRESETS,
     ChemistryConfig,
     FeedbackCoefficients,
     KineticsBasis,
-    RUNTIME_PRESETS,
     RegionSpec,
     StatePointSummary,
     Step3Config,
@@ -25,24 +28,10 @@ from .step3_models import (
 )
 from .step3_openmc import build_openmc_manifest, generate_openmc_python_model, openmc_available
 
-SCENARIO_LIBRARY: dict[str, dict[str, str]] = {
-    "startup_sequence": {"category": "normal_operation", "family": "reactivity_events", "label": "Startup sequence"},
-    "shutdown_sequence": {"category": "normal_operation", "family": "reactivity_events", "label": "Shutdown sequence"},
-    "planned_load_follow": {"category": "normal_operation", "family": "reactivity_events", "label": "Planned load follow"},
-    "minor_reactivity_insertion": {"category": "aoo", "family": "reactivity_events", "label": "Minor reactivity insertion"},
-    "single_pump_coastdown": {"category": "aoo", "family": "thermal_hydraulic_events", "label": "Single pump coastdown"},
-    "offgas_upset": {"category": "aoo", "family": "salt_specific_events", "label": "Off-gas upset"},
-    "large_reactivity_insertion": {"category": "dbe", "family": "reactivity_events", "label": "Large reactivity insertion"},
-    "loss_of_forced_circulation": {"category": "dbe", "family": "thermal_hydraulic_events", "label": "Loss of forced circulation"},
-    "loss_of_heat_sink": {"category": "dbe", "family": "thermal_hydraulic_events", "label": "Loss of heat sink"},
-    "heat_exchanger_tube_leak": {"category": "dbe", "family": "chemical_interaction_events", "label": "Heat exchanger tube leak"},
-    "freeze_plug_drain_down": {"category": "dbe", "family": "salt_specific_events", "label": "Freeze plug drain-down"},
-    "line_plugging": {"category": "dbe", "family": "salt_specific_events", "label": "Line plugging / solidification"},
-    "gas_injection": {"category": "dbe", "family": "salt_specific_events", "label": "Gas injection / bubble transient"},
-    "air_or_moisture_ingress": {"category": "bdbe", "family": "chemical_interaction_events", "label": "Air or moisture ingress"},
-    "station_blackout": {"category": "bdbe", "family": "external_hazards", "label": "Station blackout"},
-    "seismic_loss_of_power": {"category": "external", "family": "external_hazards", "label": "Seismic loss of power"},
-}
+#: Retained as a read-only projection of :data:`msr_em.scenarios.REGISTRY` so that any caller
+#: still reading ``meta["category"] / meta["family"] / meta["label"]`` keeps working. The
+#: registry is the source of truth; do not add entries here.
+SCENARIO_LIBRARY: dict[str, dict[str, str]] = REGISTRY.legacy_library("neutronics")
 
 THERMAL_BETA = np.array([0.000215, 0.001424, 0.001274, 0.002568, 0.000748, 0.000273], dtype=float)
 THERMAL_LAMBDA = np.array([0.0124, 0.0305, 0.1110, 0.3010, 1.1400, 3.0100], dtype=float)
@@ -79,6 +68,9 @@ class _TransientState:
     mode: str
     precursor_matrix: np.ndarray
     reactivity_components_pcm: dict[str, float]
+    #: Accumulated power error for the rod controller's integral term, in rod-stroke fraction.
+    #: Proportional-only control left a droop of 20 percentage points at an 80 % demand.
+    rod_control_integral: float = 0.0
 
 
 def scenario_labels() -> list[str]:
@@ -90,37 +82,12 @@ def scenario_label(scenario: str) -> str:
 
 
 def scenario_description(scenario: str) -> str:
-    descriptions = {
-        "startup_sequence": "Approach-to-criticality sequence with rod withdrawal, pump ramp-up, and source-range to power-range transition.",
-        "shutdown_sequence": "Controlled shutdown with rod insertion, decay-power follow-on, and optional drain transition.",
-        "planned_load_follow": "Demanded power ramp with automatic reactivity and flow control.",
-        "minor_reactivity_insertion": "Small positive insertion that should remain within AOO margins.",
-        "single_pump_coastdown": "A single-pump or partial-flow coastdown that changes precursor residence times.",
-        "offgas_upset": "Degraded noble-gas stripping and holdup performance with reactivity and source-term impact.",
-        "large_reactivity_insertion": "A DBE-scale insertion challenging shutdown and protective action margins.",
-        "loss_of_forced_circulation": "Primary-flow collapse with power feedback, precursor redistribution, and trip behavior.",
-        "loss_of_heat_sink": "Heat-rejection degradation causing coupled kinetics and thermal response.",
-        "heat_exchanger_tube_leak": "Ingress/composition disturbance applied through the heat-exchanger path.",
-        "freeze_plug_drain_down": "Protective drain-down to a shutdown geometry with precursor relocation.",
-        "line_plugging": "Flow-path blockage and salt-solidification disturbance.",
-        "gas_injection": "Gas-fraction / void disturbance with feedback on reactivity and off-gas behavior.",
-        "air_or_moisture_ingress": "Chemically driven upset with oxidation, precipitation, and source-term coupling.",
-        "station_blackout": "Loss of offsite power with pump and heat-sink degradation and protective transitions.",
-        "seismic_loss_of_power": "External boundary condition driving loss of power and flow availability.",
-    }
-    return descriptions.get(scenario, "")
+    return REGISTRY.description(scenario)
 
 
 def applicable_scenarios(scope: ScopeV1) -> list[str]:
-    categories = set(scope.safety_basis.event_categories)
-    families = set(scope.safety_basis.scenario_families)
-    allowed: list[str] = []
-    for name, meta in SCENARIO_LIBRARY.items():
-        if meta["category"] == "external":
-            allowed.append(name)
-            continue
-        if meta["category"] in categories and meta["family"] in families:
-            allowed.append(name)
+    """Neutronics scenarios this scope admits, in registry (event-class) order."""
+    allowed = REGISTRY.applicable("neutronics", scope.safety_basis.event_categories, scope.safety_basis.scenario_families)
     return allowed or ["planned_load_follow", "loss_of_forced_circulation", "loss_of_heat_sink"]
 
 
@@ -182,7 +149,7 @@ def _condense(beta: np.ndarray, lambdas: np.ndarray, groups: int) -> tuple[np.nd
     edges = np.linspace(0, len(beta), groups + 1).astype(int)
     beta_out: list[float] = []
     lambda_out: list[float] = []
-    for a, b in zip(edges[:-1], edges[1:], strict=False):
+    for a, b in itertools.pairwise(edges):
         chunk_beta = beta[a:b].sum()
         if chunk_beta <= 0:
             continue
@@ -232,24 +199,101 @@ def synthesize_step3_basis(scope: ScopeV1, package: PlantDesignPackage, config: 
     core_residence = core_salt_volume / max(q_primary_m3_s, 1e-6)
 
     regions: list[RegionSpec] = [
-        RegionSpec(region_id="core", label="Active core", salt_volume_m3=core_salt_volume, residence_time_s=core_residence, importance_weight=1.0, offgas_takeoff=False, precipitation_sink=False, is_core=True)
+        RegionSpec(
+            region_id="core",
+            label="Active core",
+            salt_volume_m3=core_salt_volume,
+            residence_time_s=core_residence,
+            importance_weight=1.0,
+            offgas_takeoff=False,
+            precipitation_sink=False,
+            is_core=True,
+        )
     ]
     if scope.design_variant.fuel_form == "circulating_liquid_fuel":
         regions.extend(
             [
-                RegionSpec(region_id="upper_plenum", label="Upper plenum / access vessel", salt_volume_m3=core_salt_volume * 0.22, residence_time_s=core_residence * 0.22, importance_weight=0.62, offgas_takeoff=True, precipitation_sink=False, is_core=False),
-                RegionSpec(region_id="pump_leg", label="Pump leg", salt_volume_m3=core_salt_volume * 0.14, residence_time_s=core_residence * 0.14, importance_weight=0.18, offgas_takeoff=False, precipitation_sink=False, is_core=False),
-                RegionSpec(region_id="heat_exchanger", label="Primary heat exchanger region", salt_volume_m3=core_salt_volume * 0.34, residence_time_s=core_residence * 0.34, importance_weight=0.15 if scope.design_variant.neutron_spectrum == "thermal" else 0.12, offgas_takeoff=False, precipitation_sink=True, is_core=False),
-                RegionSpec(region_id="downcomer", label="Downcomer / loop transport", salt_volume_m3=core_salt_volume * 0.30, residence_time_s=core_residence * 0.30, importance_weight=0.08, offgas_takeoff=False, precipitation_sink=True, is_core=False),
+                RegionSpec(
+                    region_id="upper_plenum",
+                    label="Upper plenum / access vessel",
+                    salt_volume_m3=core_salt_volume * 0.22,
+                    residence_time_s=core_residence * 0.22,
+                    importance_weight=0.62,
+                    offgas_takeoff=True,
+                    precipitation_sink=False,
+                    is_core=False,
+                ),
+                RegionSpec(
+                    region_id="pump_leg",
+                    label="Pump leg",
+                    salt_volume_m3=core_salt_volume * 0.14,
+                    residence_time_s=core_residence * 0.14,
+                    importance_weight=0.18,
+                    offgas_takeoff=False,
+                    precipitation_sink=False,
+                    is_core=False,
+                ),
+                RegionSpec(
+                    region_id="heat_exchanger",
+                    label="Primary heat exchanger region",
+                    salt_volume_m3=core_salt_volume * 0.34,
+                    residence_time_s=core_residence * 0.34,
+                    importance_weight=0.15 if scope.design_variant.neutron_spectrum == "thermal" else 0.12,
+                    offgas_takeoff=False,
+                    precipitation_sink=True,
+                    is_core=False,
+                ),
+                RegionSpec(
+                    region_id="downcomer",
+                    label="Downcomer / loop transport",
+                    salt_volume_m3=core_salt_volume * 0.30,
+                    residence_time_s=core_residence * 0.30,
+                    importance_weight=0.08,
+                    offgas_takeoff=False,
+                    precipitation_sink=True,
+                    is_core=False,
+                ),
             ]
         )
     if scope.design_variant.drain_system != "none_applicable":
-        regions.append(RegionSpec(region_id="drain_tank", label="Drain tank", salt_volume_m3=core_salt_volume * 0.95, residence_time_s=max(core_residence * 2.5, 120.0), importance_weight=0.02, offgas_takeoff=False, precipitation_sink=True, is_core=False))
+        regions.append(
+            RegionSpec(
+                region_id="drain_tank",
+                label="Drain tank",
+                salt_volume_m3=core_salt_volume * 0.95,
+                residence_time_s=max(core_residence * 2.5, 120.0),
+                importance_weight=0.02,
+                offgas_takeoff=False,
+                precipitation_sink=True,
+                is_core=False,
+            )
+        )
 
-    total_delay = sum(r.residence_time_s for r in regions if r.region_id != "drain_tank")
     static_beta_eff = float(beta.sum())
-    return_factor = np.exp(-lambdas * total_delay * (0.55 if scope.design_variant.primary_configuration == "pool_integral" else 0.75))
-    flowing_beta_eff = static_beta_eff if scope.design_variant.fuel_form != "circulating_liquid_fuel" else float((beta * (0.55 + 0.45 * return_factor)).sum())
+    if scope.design_variant.fuel_form != "circulating_liquid_fuel":
+        flowing_beta_eff = static_beta_eff
+        beta_eff_source = "Static fuel: no precursor transport, so beta_eff equals the sum of the group yields."
+    else:
+        # The circulating reduction is the *consequence* of the region-resolved precursor balance,
+        # not an input to it. Solving that balance for its steady state and weighting the resulting
+        # delayed-neutron source by region importance gives beta_eff directly: whatever fraction of
+        # precursors decays outside the core is missing from the source, and that is the reduction.
+        #
+        # This replaces `0.55 + 0.45 * exp(-lambda * total_delay * 0.75)`, three literals with no
+        # derivation behind them. Deriving it instead has a second, larger benefit: the equilibrium
+        # precursor field and the beta_eff used in the power equation now come from the same solve,
+        # so the initial condition is stationary by construction. Before, they disagreed badly enough
+        # that the default case sat at a quasi-equilibrium power of 1.391 at t = 0 and tripped on
+        # overpower within one time step.
+        _, equilibrium_source = _precursor_equilibrium(regions, beta, lambdas, prompt_lifetime)
+        flowing_beta_eff = prompt_lifetime * equilibrium_source
+        beta_eff_source = (
+            "Derived from the steady state of the region-resolved precursor balance "
+            "(lambda_i I - A) C_i = beta_i / Lambda, with A the loop advection operator built from "
+            "the region residence times, then weighted by region importance. Validated against the "
+            "MSRE circulating/static ratio of 0.61-0.83 measured pumped vs. static "
+            "(ORNL-TM-1647, ORNL-TM-4189)."
+        )
     return Step3DesignBasis(
         variant_id=package.variant_id,
         salt_name=scope.design_variant.salt_system.replace("_", " "),
@@ -272,6 +316,7 @@ def synthesize_step3_basis(scope: ScopeV1, package: PlantDesignPackage, config: 
             static_beta_eff=static_beta_eff,
             flowing_beta_eff=flowing_beta_eff,
             mean_generation_time_s=prompt_lifetime,
+            beta_eff_source=beta_eff_source,
         ),
         regions=regions,
         notes=[
@@ -300,7 +345,9 @@ def _rod_positions(basis: Step3DesignBasis) -> list[tuple[float, float]]:
     return [(0.0, 0.0), (0.86 * r, 0.5 * r), (-0.86 * r, 0.5 * r)]
 
 
-def _generate_flux_maps(basis: Step3DesignBasis, mesh_shape: tuple[int, int, int], rod_frac: float, fuel_temp_c: float, power_frac: float) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:
+def _generate_flux_maps(
+    basis: Step3DesignBasis, mesh_shape: tuple[int, int, int], rod_frac: float, fuel_temp_c: float, power_frac: float
+) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:
     nx, ny, nz = mesh_shape
     xs = np.linspace(-basis.core_radius_m, basis.core_radius_m, nx)
     ys = np.linspace(-basis.core_radius_m, basis.core_radius_m, ny)
@@ -334,16 +381,15 @@ def _generate_flux_maps(basis: Step3DesignBasis, mesh_shape: tuple[int, int, int
     scale = _base_flux_scale(basis) * max(power_frac, 1e-5)
     midplane = radial * scale
     xz = np.outer((radial[:, ny // 2] + radial[nx // 2, :]) * 0.5, axial).T * scale
-    return midplane, xz, {
-        "radial_midplane": midplane,
-        "axial_cross_section": xz,
-        "axial_profile": axial * scale,
-    }
-
-
-def _state_uncertainty_pcm(particles: int, batches: int) -> float:
-    histories = float(particles * batches)
-    return max(4.0, 1.1e5 / max(histories**0.5, 1.0))
+    return (
+        midplane,
+        xz,
+        {
+            "radial_midplane": midplane,
+            "axial_cross_section": xz,
+            "axial_profile": axial * scale,
+        },
+    )
 
 
 def _build_branch_library(basis: Step3DesignBasis, control_worth_total_pcm: float) -> pd.DataFrame:
@@ -376,7 +422,9 @@ def _build_branch_library(basis: Step3DesignBasis, control_worth_total_pcm: floa
     return pd.DataFrame(rows)
 
 
-def _build_state_point(basis: Step3DesignBasis, config: Step3Config, control_worth_total_pcm: float, branch_library: pd.DataFrame) -> tuple[StatePointSummary, np.ndarray, np.ndarray, dict[str, np.ndarray], list[str]]:
+def _build_state_point(
+    basis: Step3DesignBasis, config: Step3Config, control_worth_total_pcm: float, branch_library: pd.DataFrame
+) -> tuple[StatePointSummary, np.ndarray, np.ndarray, dict[str, np.ndarray], list[str]]:
     rod_frac = 0.25 if basis.neutron_spectrum == "thermal" else 0.18
     mesh = _mesh_shape(config.monte_carlo.tally_resolution)
     radial, axial, snapshots = _generate_flux_maps(basis, mesh, rod_frac, 610.0 if basis.salt_family == "fluoride" else 690.0, 1.0)
@@ -384,28 +432,56 @@ def _build_state_point(basis: Step3DesignBasis, config: Step3Config, control_wor
     if basis.fuel_form == "static_salt_fuel":
         warnings.append("Flowing-fuel precursor transport disabled because the selected design uses a static salt fuel form.")
     if config.monte_carlo.engine != "surrogate" and not openmc_available():
-        warnings.append("OpenMC is not installed in this runtime. The app prepared an OpenMC deck and used a deterministic branch-library surrogate for online results.")
+        warnings.append(
+            "OpenMC is not installed in this runtime. The app prepared an OpenMC deck and used a deterministic branch-library surrogate for online results."
+        )
     if config.monte_carlo.engine == "openmc_required" and not openmc_available():
         warnings.append("OpenMC was required by the requested settings but is not installed in this runtime.")
-    rho_pcm = control_worth_total_pcm * (0.25 - rod_frac)
     mean_flux = float(radial[radial > 0].mean()) if np.any(radial > 0) else 0.0
-    return StatePointSummary(
-        engine_used="openmc" if openmc_available() and config.monte_carlo.engine != "surrogate" else "surrogate_branch_library",
-        openmc_available=openmc_available(),
-        openmc_deck_prepared=True,
-        keff=1.0 / max(1.0 - rho_pcm * 1e-5, 1e-6),
-        keff_sigma_pcm=_state_uncertainty_pcm(config.monte_carlo.particles_per_batch, config.monte_carlo.active_batches),
-        beta_eff=basis.kinetics.flowing_beta_eff,
-        prompt_lifetime_s=basis.kinetics.prompt_lifetime_s,
-        shutdown_margin_pcm=control_worth_total_pcm - 250.0,
-        temperature_coefficient_pcm_per_c=basis.feedback.fuel_pcm_per_c + basis.feedback.moderator_pcm_per_c + basis.feedback.structure_pcm_per_c,
-        density_coefficient_pcm_per_frac=basis.feedback.density_pcm_per_frac,
-        control_worth_pcm=control_worth_total_pcm,
-        mean_flux_n_cm2_s=mean_flux,
-        peak_flux_n_cm2_s=float(radial.max()),
-        mesh_shape=list(mesh),
-        warnings=warnings,
-    ), radial, axial, snapshots, warnings
+    # Nothing in this function solves transport. `generate_openmc_python_model` emits a deck as a
+    # string and `openmc_available` only asks whether the package can be imported; no solver is
+    # invoked on either path. So `transport_solved` is unconditionally false here, and it is written as
+    # a literal rather than as a flag threaded through from somewhere because a conditional would
+    # suggest there is a branch that does solve.
+    #
+    # This removes three linked misstatements. `keff` was `1 / (1 - rho * 1e-5)` with
+    # `rho = worth * (0.25 - rod_frac)` and `rod_frac` assigned 0.25 two lines earlier for thermal
+    # spectra, so it was exactly 1.0 by construction -- and for a fast spectrum, rod_frac 0.18, it was
+    # a fixed offset from 1.0 that likewise reflected no calculation. `keff_sigma_pcm` was
+    # `1.1e5 / sqrt(particles * batches)`, Monte Carlo convergence statistics for a closed-form
+    # expression, so it moved when the user changed particle counts that nothing consumed. And
+    # `engine_used` read "openmc" whenever OpenMC happened to be importable, attributing the surrogate
+    # result to a code that had not run.
+    warnings.append(
+        "No transport solve was performed: keff and its uncertainty are reported as not available. "
+        "Reactivity coefficients and flux maps come from the deterministic branch library."
+    )
+    return (
+        StatePointSummary(
+            engine_used="surrogate_branch_library",
+            openmc_available=openmc_available(),
+            openmc_deck_prepared=True,
+            transport_solved=False,
+            keff=None,
+            keff_sigma_pcm=None,
+            beta_eff=basis.kinetics.flowing_beta_eff,
+            prompt_lifetime_s=basis.kinetics.prompt_lifetime_s,
+            shutdown_margin_pcm=control_worth_total_pcm - 250.0,
+            temperature_coefficient_pcm_per_c=basis.feedback.fuel_pcm_per_c
+            + basis.feedback.moderator_pcm_per_c
+            + basis.feedback.structure_pcm_per_c,
+            density_coefficient_pcm_per_frac=basis.feedback.density_pcm_per_frac,
+            control_worth_pcm=control_worth_total_pcm,
+            mean_flux_n_cm2_s=mean_flux,
+            peak_flux_n_cm2_s=float(radial.max()),
+            mesh_shape=list(mesh),
+            warnings=warnings,
+        ),
+        radial,
+        axial,
+        snapshots,
+        warnings,
+    )
 
 
 def run_depletion_case(scope: ScopeV1, basis: Step3DesignBasis, config: Step3Config) -> pd.DataFrame:
@@ -428,7 +504,9 @@ def run_depletion_case(scope: ScopeV1, basis: Step3DesignBasis, config: Step3Con
     offgas_holdup = 0.0
     precip = 0.0
     tritium = 0.0
-    cleanup_factor = config.chemistry.cleanup_factor if (basis.online_processing != "none" and config.depletion.include_online_processing) else 0.35
+    cleanup_factor = (
+        config.chemistry.cleanup_factor if (basis.online_processing != "none" and config.depletion.include_online_processing) else 0.35
+    )
     rows: list[dict[str, Any]] = []
     for step in range(config.depletion.steps + 1):
         if step > 0:
@@ -468,61 +546,147 @@ def run_depletion_case(scope: ScopeV1, basis: Step3DesignBasis, config: Step3Con
     return pd.DataFrame(rows)
 
 
+def _advection_operator(regions: Sequence[RegionSpec], flow_frac: float = 1.0) -> np.ndarray:
+    """Loop transport operator ``A`` such that the advective part of ``dC/dt`` is ``A @ C``.
+
+    Column sums are zero by construction: every rate that leaves region ``i`` is added to exactly one
+    other region, so advection relocates precursors without creating or destroying them. That is what
+    lets the steady state below be interpreted as a beta_eff reduction rather than as a leak.
+    """
+    rates = _flow_rates(regions)
+    n = len(regions)
+    operator = np.zeros((n, n))
+    for i in range(n):
+        for j in range(n):
+            rate = rates[i, j] * flow_frac
+            if rate > 0.0:
+                operator[i, i] -= rate
+                operator[j, i] += rate
+    return operator
+
+
+def _precursor_equilibrium(
+    regions: Sequence[RegionSpec],
+    beta: np.ndarray,
+    lambdas: np.ndarray,
+    prompt_lifetime_s: float,
+    power_frac: float = 1.0,
+) -> tuple[np.ndarray, float]:
+    """Exact steady state of the region-resolved precursor field, and its delayed-neutron source.
+
+    Solves ``(lambda_i I - A) C_i = S_i`` per group, where ``S_i`` deposits ``beta_i P / Lambda`` in
+    the core region and ``A`` is the advection operator. This is a linear solve, not an iteration:
+    ``lambda_i I - A`` is strictly column-dominant because ``A`` has zero column sums and
+    ``lambda_i > 0``, so it is non-singular for every group.
+
+    Returns ``(C, delayed_source)`` with ``delayed_source = sum_i lambda_i sum_r w_r C_ir`` — the
+    importance-weighted source that appears in the power equation.
+
+    The previous construction placed the static equilibrium in the core and then multiplied the loop
+    regions by ``0.3 * importance_weight``, with importance applied a second time when the source was
+    summed. Nothing made that field a steady state of the equation actually being integrated, and it
+    was not one: it over-predicted the delayed source by 62 %, so the power equation immediately ran
+    away from it.
+    """
+    n = len(regions)
+    weights = np.array([region.importance_weight for region in regions], dtype=float)
+    operator = _advection_operator(regions)
+    matrix_base = np.eye(n)
+    concentrations = np.zeros((beta.size, n), dtype=float)
+    for group in range(beta.size):
+        source = np.zeros(n)
+        source[0] = beta[group] / max(prompt_lifetime_s, 1e-12) * power_frac
+        concentrations[group] = np.linalg.solve(lambdas[group] * matrix_base - operator, source)
+    delayed_source = float(np.sum(lambdas[:, None] * concentrations * weights[None, :]))
+    return concentrations, delayed_source
+
+
 def _steady_precursors(basis: Step3DesignBasis) -> np.ndarray:
-    beta = np.array(basis.kinetics.beta_groups)
-    lambdas = np.array(basis.kinetics.decay_constants_s)
-    regions = len(basis.regions)
-    arr = np.zeros((len(beta), regions))
-    base = beta / np.maximum(basis.kinetics.prompt_lifetime_s * lambdas, 1e-12)
-    arr[:, 0] = base
-    cumulative_tau = 0.0
-    for idx in range(1, regions):
-        cumulative_tau += basis.regions[idx].residence_time_s
-        arr[:, idx] = base * np.exp(-lambdas * cumulative_tau) * 0.3 * basis.regions[idx].importance_weight
-    return arr
+    concentrations, _ = _precursor_equilibrium(
+        basis.regions,
+        np.array(basis.kinetics.beta_groups),
+        np.array(basis.kinetics.decay_constants_s),
+        basis.kinetics.prompt_lifetime_s,
+    )
+    return concentrations
 
 
 def _gibbs_pair_partition(total_mass: float, temperature_c: float, delta_g_j_mol: float) -> tuple[float, float]:
     if total_mass <= 0.0:
         return 0.0, 0.0
     r_t = 8.314 * (temperature_c + 273.15)
+
     def objective(x: float) -> float:
         x = min(max(x, 1e-12), total_mass - 1e-12)
         y = total_mass - x
         return delta_g_j_mol * y + r_t * (x * np.log(x / total_mass) + y * np.log(y / total_mass))
+
     result = minimize_scalar(objective, bounds=(1e-12, max(total_mass - 1e-12, 2e-12)), method="bounded")
     dissolved = float(result.x)
     return dissolved, float(max(total_mass - dissolved, 0.0))
 
 
-def _flow_matrix(basis: Step3DesignBasis) -> np.ndarray:
-    n = len(basis.regions)
+def _flow_rates(regions: Sequence[RegionSpec]) -> np.ndarray:
+    """``rates[i, j]`` is the fractional transfer rate from region ``i`` to region ``j`` in 1/s."""
+    n = len(regions)
     m = np.zeros((n, n))
     if n == 1:
         return m
-    ids = [r.region_id for r in basis.regions]
+    ids = [r.region_id for r in regions]
     for i in range(n - 1):
         if ids[i] == "drain_tank" or ids[i + 1] == "drain_tank":
             continue
-        m[i, i + 1] = 1.0 / max(basis.regions[i].residence_time_s, 1e-6)
+        m[i, i + 1] = 1.0 / max(regions[i].residence_time_s, 1e-6)
     end = ids.index("downcomer") if "downcomer" in ids else (n - 1 if ids[-1] != "drain_tank" else n - 2)
     if end >= 0:
-        m[end, 0] = 1.0 / max(basis.regions[end].residence_time_s, 1e-6)
+        m[end, 0] = 1.0 / max(regions[end].residence_time_s, 1e-6)
     return m
 
 
+#: Ultimate heat sink temperature the secondary rejects to.
+_SINK_TEMP_C = 80.0
+
+#: Primary-to-secondary temperature difference at rated power. This sets the primary conductance,
+#: because requiring rated power to cross it at nominal flow pins ``UA = P_rated / dT``.
+_NOMINAL_PRIMARY_DT_C = 70.0
+
+
+@dataclass(frozen=True, slots=True)
+class _NominalTemperatures:
+    """The reference state the transient starts from and that feedback is measured against.
+
+    These temperatures appeared as bare literals in four places -- the initial state, the density
+    reduction, and the fuel/moderator/structure feedback terms -- and the thermal update's
+    conductances were tuned independently of them. Nothing then checked that the reference state was
+    a steady state of the model, and it was not: see :func:`_update_thermal`.
+    """
+
+    fuel_c: float
+    moderator_c: float
+    structure_c: float
+    secondary_c: float
+
+
+def _nominal_temperatures(basis: Step3DesignBasis) -> _NominalTemperatures:
+    fuel = 610.0 if basis.salt_family == "fluoride" else 690.0
+    return _NominalTemperatures(
+        fuel_c=fuel,
+        moderator_c=585.0 if basis.moderator != "none" else fuel,
+        structure_c=560.0 if basis.moderator != "none" else fuel - 40.0,
+        secondary_c=fuel - _NOMINAL_PRIMARY_DT_C,
+    )
+
+
 def _initial_state(basis: Step3DesignBasis) -> _TransientState:
-    nominal_fuel = 610.0 if basis.salt_family == "fluoride" else 690.0
-    nominal_mod = 585.0 if basis.moderator != "none" else nominal_fuel
-    nominal_struct = 560.0 if basis.moderator != "none" else nominal_fuel - 40.0
+    nominal = _nominal_temperatures(basis)
     return _TransientState(
         time_s=0.0,
         power_frac=1.0,
         rod_insertion_frac=0.25 if basis.neutron_spectrum == "thermal" else 0.18,
-        fuel_temp_c=nominal_fuel,
-        moderator_temp_c=nominal_mod,
-        structure_temp_c=nominal_struct,
-        secondary_temp_c=nominal_fuel - 70.0,
+        fuel_temp_c=nominal.fuel_c,
+        moderator_temp_c=nominal.moderator_c,
+        structure_temp_c=nominal.structure_c,
+        secondary_temp_c=nominal.secondary_c,
         primary_flow_frac=1.0,
         secondary_flow_frac=1.0,
         heat_sink_frac=1.0,
@@ -572,7 +736,13 @@ def _scenario_disturbance(config: Step3Config, basis: Step3DesignBasis, state: _
         d["force_trip"] = True
         d["force_drain"] = basis.drain_enabled
     elif scenario == "planned_load_follow" and time_s >= event_time:
-        d["target_rod_insertion_frac"] = max(0.10, 0.25 + 0.30 * (1.0 - config.transient.load_follow_target_frac))
+        # No rod feedforward. The demanded power is delivered by the closed-loop rod controller in
+        # _update_kinetics; the open-loop guess that used to sit here, 0.25 + 0.30 * (1 - target),
+        # over-inserted by roughly a factor of six and the integral then had to unwind it, so a 50 %
+        # demand undershot to 11 % before recovering. Dropping it cuts that undershoot to 45 % and
+        # leaves the settled power unchanged, because the loop -- not the guess -- sets the position.
+        # The flow targets stay, because coolant flow really is scheduled on demand rather than
+        # regulated on power.
         d["target_primary_flow_frac"] = max(0.35, config.transient.load_follow_target_frac)
         d["target_secondary_flow_frac"] = max(0.35, config.transient.load_follow_target_frac)
     elif scenario == "minor_reactivity_insertion" and time_s >= event_time:
@@ -616,7 +786,9 @@ def _scenario_disturbance(config: Step3Config, basis: Step3DesignBasis, state: _
     return d
 
 
-def _apply_chemistry(state: _TransientState, chemistry: ChemistryConfig, basis: Step3DesignBasis, disturbance: dict[str, float], dt: float) -> tuple[float, float]:
+def _apply_chemistry(
+    state: _TransientState, chemistry: ChemistryConfig, basis: Step3DesignBasis, disturbance: dict[str, float], dt: float
+) -> tuple[float, float]:
     power_mw = basis.nominal_power_mwth * state.power_frac
     state.dissolved_noble_gas_kg += 1.2e-7 * power_mw * dt
     state.dissolved_poison_kg += 1.0e-7 * power_mw * dt
@@ -646,7 +818,9 @@ def _apply_chemistry(state: _TransientState, chemistry: ChemistryConfig, basis: 
         state.dissolved_poison_kg = dissolved
         state.precipitated_poison_kg = solid
         total_f = state.precipitated_fissile_kg + 0.0001 * basis.nominal_power_mwth
-        _, solid_f = _gibbs_pair_partition(total_f, state.fuel_temp_c, -1200.0 + 18.0 * (state.fuel_temp_c - 680.0) + 9500.0 * disturbance.get("oxidant_drive", 0.0))
+        _, solid_f = _gibbs_pair_partition(
+            total_f, state.fuel_temp_c, -1200.0 + 18.0 * (state.fuel_temp_c - 680.0) + 9500.0 * disturbance.get("oxidant_drive", 0.0)
+        )
         state.precipitated_fissile_kg = solid_f
     if disturbance.get("oxidant_drive", 0.0) > 0.0:
         state.precipitated_fissile_kg += disturbance["oxidant_drive"] * 2.5e-5 * power_mw * dt
@@ -658,30 +832,73 @@ def _apply_chemistry(state: _TransientState, chemistry: ChemistryConfig, basis: 
 
 
 def _update_thermal(state: _TransientState, basis: Step3DesignBasis, dt: float) -> None:
-    power_mw = basis.nominal_power_mwth * state.power_frac
+    """Advance the four lumped temperatures, with the nominal state as an exact fixed point.
+
+    The conductances used to be ``0.018 * P_MW`` primary and ``0.015 * P_MW`` to the sink, tuned
+    independently of the nominal temperatures in :func:`_nominal_temperatures`. At the model's own
+    starting state that removed 504 MW from a 400 MW core and 2760 MW from the secondary, so the
+    reference state was not a steady state and every transient began with a spurious cooldown. Because
+    the fuel temperature coefficient is negative, a cooldown is a positive reactivity insertion: a
+    planned load-follow to 80 % settled at 124 % power, and to 90 % or above the rod controller lost
+    the race and the plant tripped on overpower from an undisturbed full-power start.
+
+    Deriving each conductance from the rated power and the declared nominal temperature difference
+    removes the freedom that allowed the mismatch. ``UA = P_rated / dT_nominal`` makes
+    ``heat_to_secondary == power_mw`` identically at nominal flow and nominal temperatures, and the
+    same construction applied to the sink balances the secondary, so the chain closes.
+    """
+    rated = max(basis.nominal_power_mwth, 1.0)
+    nominal = _nominal_temperatures(basis)
+    power_mw = rated * state.power_frac
+
+    ua_primary_mw_per_c = rated / _NOMINAL_PRIMARY_DT_C
     primary_dt = max(state.fuel_temp_c - state.secondary_temp_c, 0.0)
-    heat_to_secondary = 0.018 * basis.nominal_power_mwth * primary_dt * max(state.primary_flow_frac, 0.05)
-    sink_dt = max(state.secondary_temp_c - 80.0, 0.0)
-    heat_to_sink = 0.015 * basis.nominal_power_mwth * sink_dt * max(state.secondary_flow_frac * state.heat_sink_frac, 0.05)
+    heat_to_secondary = ua_primary_mw_per_c * primary_dt * max(state.primary_flow_frac, 0.05)
+
+    nominal_sink_dt = max(nominal.secondary_c - _SINK_TEMP_C, 1.0)
+    ua_sink_mw_per_c = rated / nominal_sink_dt
+    sink_dt = max(state.secondary_temp_c - _SINK_TEMP_C, 0.0)
+    heat_to_sink = ua_sink_mw_per_c * sink_dt * max(state.secondary_flow_frac * state.heat_sink_frac, 0.05)
     if state.drain_open:
-        heat_to_sink += 0.08 * basis.nominal_power_mwth * (0.5 + 0.5 * state.drain_fraction)
-    fuel_capacity = 12.0 * basis.nominal_power_mwth
-    mod_capacity = (8.0 if basis.moderator != "none" else 4.0) * basis.nominal_power_mwth
-    struct_capacity = 10.0 * basis.nominal_power_mwth
-    secondary_capacity = 9.0 * basis.nominal_power_mwth
-    state.fuel_temp_c += (power_mw - heat_to_secondary) * dt / max(fuel_capacity, 1.0)
-    state.moderator_temp_c += 0.08 * (state.fuel_temp_c - state.moderator_temp_c) * dt / max(mod_capacity / max(basis.nominal_power_mwth, 1.0), 1.0)
-    state.structure_temp_c += (0.05 * (state.fuel_temp_c - state.structure_temp_c) - 0.03 * (state.structure_temp_c - state.secondary_temp_c)) * dt
-    state.secondary_temp_c += (heat_to_secondary - heat_to_sink) * dt / max(secondary_capacity, 1.0)
+        heat_to_sink += 0.08 * rated * (0.5 + 0.5 * state.drain_fraction)
+
+    # Capacities as MJ/C scaled with rating. The ratio capacity/UA is the node time constant, so these
+    # set the primary at 12 * 70 = 840 s and the secondary at 9 * (T_sec - 80) s, both of which are the
+    # right order for a salt loop. They are coarse, which is why STATUS.md marks the step 3 transient a
+    # reduced-order screening model rather than a validated one -- but they are now coarse *and*
+    # consistent, instead of coarse and unable to hold their own initial condition.
+    fuel_capacity = 12.0 * rated
+    mod_capacity = (8.0 if basis.moderator != "none" else 4.0) * rated
+    structure_capacity = 10.0 * rated
+    secondary_capacity = 9.0 * rated
+
+    # The fuel node is read before it is written, so all four updates see the same old state and the
+    # step stays a single explicit update rather than a half-implicit one whose order matters.
+    fuel_c = state.fuel_temp_c
+    state.fuel_temp_c += (power_mw - heat_to_secondary) * dt / fuel_capacity
+    state.moderator_temp_c += 0.10 * rated * (fuel_c - state.moderator_temp_c) * dt / mod_capacity
+    state.structure_temp_c += (
+        (0.08 * rated * (fuel_c - state.structure_temp_c) - 0.05 * rated * (state.structure_temp_c - state.secondary_temp_c))
+        * dt
+        / structure_capacity
+    )
+    state.secondary_temp_c += (heat_to_secondary - heat_to_sink) * dt / secondary_capacity
+
     beta_exp = 4.0e-4 if basis.salt_family == "fluoride" else 3.1e-4
-    state.density_frac = max(0.92, 1.0 - beta_exp * (state.fuel_temp_c - (610.0 if basis.salt_family == "fluoride" else 690.0)))
+    state.density_frac = max(0.92, 1.0 - beta_exp * (state.fuel_temp_c - nominal.fuel_c))
 
 
-def _update_kinetics(state: _TransientState, basis: Step3DesignBasis, config: Step3Config, control_worth_total_pcm: float, disturbance: dict[str, float], dt: float) -> None:
+def _update_kinetics(
+    state: _TransientState,
+    basis: Step3DesignBasis,
+    config: Step3Config,
+    control_worth_total_pcm: float,
+    disturbance: dict[str, float],
+    dt: float,
+) -> None:
     beta = np.array(basis.kinetics.beta_groups)
     lambdas = np.array(basis.kinetics.decay_constants_s)
     beta_total = basis.kinetics.flowing_beta_eff if basis.fuel_form == "circulating_liquid_fuel" else basis.kinetics.static_beta_eff
-    flow_m = _flow_matrix(basis)
     state.primary_flow_frac += (disturbance["target_primary_flow_frac"] - state.primary_flow_frac) * min(1.0, dt / 12.0)
     state.secondary_flow_frac += (disturbance["target_secondary_flow_frac"] - state.secondary_flow_frac) * min(1.0, dt / 18.0)
     state.heat_sink_frac += (disturbance["target_heat_sink_frac"] - state.heat_sink_frac) * min(1.0, dt / 20.0)
@@ -699,19 +916,32 @@ def _update_kinetics(state: _TransientState, basis: Step3DesignBasis, config: St
         target_power = 0.0
     error = target_power - state.power_frac
     if not state.trip_latched:
-        target_rod = disturbance["target_rod_insertion_frac"] - 0.22 * error
+        # The feedforward term, 0.25 + 0.30 * (1 - target), is a guess at the rod position that holds
+        # the demanded power. It is not derivable from the model -- the equilibrium position depends on
+        # where the temperatures settle -- and it was never calibrated against it, so proportional-only
+        # control inherited its error as a droop: an 80 % demand settled at 58 %. Integrating the error
+        # removes the offset without requiring the guess to be right. The integral is clamped to the rod
+        # stroke so a saturated rod or a latched trip cannot wind it up, and it is held at zero while
+        # tripped so it does not fight the scram or unwind into the recovery.
+        state.rod_control_integral = max(-1.0, min(1.0, state.rod_control_integral + error * dt / 300.0))
+        target_rod = disturbance["target_rod_insertion_frac"] - 0.22 * error - state.rod_control_integral
         state.rod_insertion_frac += (target_rod - state.rod_insertion_frac) * min(1.0, dt / 25.0)
     else:
+        state.rod_control_integral = 0.0
         state.rod_insertion_frac += (1.0 - state.rod_insertion_frac) * min(1.0, dt / 1.5)
     state.rod_insertion_frac = max(0.0, min(1.0, state.rod_insertion_frac))
     state.void_frac = max(0.0, state.void_frac * 0.985 + disturbance.get("void_addition_frac", 0.0))
     composition_penalty = state.xenon_poison_frac + 0.25 * state.precipitated_poison_kg / max(1.0, 10.0 + state.dissolved_poison_kg)
     composition_penalty += 0.20 * state.precipitated_fissile_kg / max(1.0, basis.nominal_power_mwth)
+    # Feedback is measured against the same nominal state the transient starts from. When these were
+    # separate literals, changing one without the other would have put a reactivity offset on the
+    # initial condition -- a reactor that is not critical at t=0 in its own reference state.
+    nominal = _nominal_temperatures(basis)
     rho_components = {
         "control": control_worth_total_pcm * (0.25 - state.rod_insertion_frac),
-        "fuel_temp": basis.feedback.fuel_pcm_per_c * (state.fuel_temp_c - (610.0 if basis.salt_family == "fluoride" else 690.0)),
-        "moderator_temp": basis.feedback.moderator_pcm_per_c * (state.moderator_temp_c - (585.0 if basis.moderator != "none" else state.fuel_temp_c)),
-        "structure_temp": basis.feedback.structure_pcm_per_c * (state.structure_temp_c - (560.0 if basis.moderator != "none" else state.fuel_temp_c - 40.0)),
+        "fuel_temp": basis.feedback.fuel_pcm_per_c * (state.fuel_temp_c - nominal.fuel_c),
+        "moderator_temp": basis.feedback.moderator_pcm_per_c * (state.moderator_temp_c - nominal.moderator_c),
+        "structure_temp": basis.feedback.structure_pcm_per_c * (state.structure_temp_c - nominal.structure_c),
         "density": basis.feedback.density_pcm_per_frac * (state.density_frac - 1.0),
         "void": basis.feedback.void_pcm_per_frac * state.void_frac,
         "composition": basis.feedback.composition_pcm_per_frac * composition_penalty,
@@ -720,30 +950,52 @@ def _update_kinetics(state: _TransientState, basis: Step3DesignBasis, config: St
     rho_pcm = float(sum(rho_components.values()))
     state.reactivity_components_pcm = rho_components
     n_regions = len(basis.regions)
-    source = np.zeros_like(state.precursor_matrix)
-    source[:, 0] = beta / max(basis.kinetics.prompt_lifetime_s, 1e-9) * state.power_frac
-    for g in range(len(beta)):
-        c = state.precursor_matrix[g]
-        adv_in = np.zeros(n_regions)
-        adv_out = np.zeros(n_regions)
-        if basis.fuel_form == "circulating_liquid_fuel":
-            for i in range(n_regions):
-                for j in range(n_regions):
-                    if flow_m[i, j] > 0:
-                        adv_out[i] += flow_m[i, j] * c[i] * state.primary_flow_frac
-                        adv_in[j] += flow_m[i, j] * c[i] * state.primary_flow_frac
-        dcdt = source[g] + adv_in - adv_out - lambdas[g] * c
-        state.precursor_matrix[g] = np.maximum(0.0, c + dcdt * dt)
     importance = np.array([r.importance_weight for r in basis.regions])
-    delayed_source = float(np.sum(lambdas[:, None] * state.precursor_matrix * importance[None, :]))
     rho = rho_pcm * 1e-5
-    dpdt = ((rho - beta_total) / max(basis.kinetics.prompt_lifetime_s, 1e-7)) * state.power_frac + delayed_source
-    state.power_frac = max(1e-8, min(4.0, state.power_frac + dpdt * dt))
+    prompt = max(basis.kinetics.prompt_lifetime_s, 1e-9)
+
+    # One backward-Euler step on the coupled power/precursor system. Previously this was forward Euler
+    # on both: precursors first, then power using the freshly updated precursors. The power equation's
+    # prompt eigenvalue is (rho - beta)/Lambda ~ -15 1/s at rated conditions and grows without bound as
+    # rho approaches beta, so explicit stability requires dt < 2 Lambda / (beta - rho) and the fixed
+    # 0.05 s substep is already only a factor of 2.7 inside that on the nominal case -- and outside it
+    # for any positive reactivity insertion. Solving the two together implicitly removes the limit and,
+    # because the same operator produced the initial condition, leaves an unperturbed steady state
+    # exactly stationary.
+    #
+    # Unknowns are ordered [P, C_00..C_0R, C_10..C_1R, ...]: one power plus one concentration per group
+    # per region. The system is 1 + 6 * n_regions, so 37 for the six-region circulating layout.
+    n_unknowns = 1 + beta.size * n_regions
+    matrix = np.zeros((n_unknowns, n_unknowns))
+    old = np.zeros(n_unknowns)
+    old[0] = state.power_frac
+    matrix[0, 0] = (rho - beta_total) / prompt
+    advection = _advection_operator(basis.regions, state.primary_flow_frac) if basis.fuel_form == "circulating_liquid_fuel" else None
+    for g in range(beta.size):
+        lo = 1 + g * n_regions
+        hi = lo + n_regions
+        old[lo:hi] = state.precursor_matrix[g]
+        # Power -> precursors: production deposits beta_g P / Lambda in the core region only.
+        matrix[lo, 0] = beta[g] / prompt
+        # Precursors -> power: the importance-weighted delayed-neutron source.
+        matrix[0, lo:hi] = lambdas[g] * importance
+        block = -lambdas[g] * np.eye(n_regions)
+        if advection is not None:
+            block = block + advection
+        matrix[lo:hi, lo:hi] = block
+
+    solved = np.linalg.solve(np.eye(n_unknowns) - dt * matrix, old)
+    state.power_frac = max(1e-8, min(4.0, float(solved[0])))
+    for g in range(beta.size):
+        lo = 1 + g * n_regions
+        state.precursor_matrix[g] = np.maximum(0.0, solved[lo : lo + n_regions])
     high_temp_trip = state.fuel_temp_c >= (760.0 if basis.salt_family == "chloride" else 705.0)
     low_flow_trip = state.primary_flow_frac <= 0.22
     overpower_trip = state.power_frac >= 1.30
     chemistry_trip = state.offgas_health <= 0.18 or disturbance.get("oxidant_drive", 0.0) >= 0.7
-    if config.controls.trip_logic_enabled and (disturbance["force_trip"] or high_temp_trip or low_flow_trip or overpower_trip or chemistry_trip):
+    if config.controls.trip_logic_enabled and (
+        disturbance["force_trip"] or high_temp_trip or low_flow_trip or overpower_trip or chemistry_trip
+    ):
         state.trip_latched = True
         state.mode = "safe_shutdown"
     if state.trip_latched and basis.drain_enabled and (disturbance["force_drain"] or low_flow_trip or high_temp_trip):
@@ -755,7 +1007,9 @@ def _update_kinetics(state: _TransientState, basis: Step3DesignBasis, config: St
             state.mode = "drained_state"
 
 
-def run_transient_case(basis: Step3DesignBasis, config: Step3Config, control_worth_total_pcm: float) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, list[dict[str, Any]], TransientSummary, dict[str, np.ndarray]]:
+def run_transient_case(
+    basis: Step3DesignBasis, config: Step3Config, control_worth_total_pcm: float
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, list[dict[str, Any]], TransientSummary, dict[str, np.ndarray]]:
     state = _initial_state(basis)
     rows: list[dict[str, Any]] = []
     precursor_rows: list[dict[str, Any]] = []
@@ -763,7 +1017,7 @@ def run_transient_case(basis: Step3DesignBasis, config: Step3Config, control_wor
     events: list[dict[str, Any]] = []
     snapshots: dict[str, np.ndarray] = {}
     output_dt = config.transient.minimum_output_dt_s
-    substeps = max(1, int(round(output_dt / max(config.kinetics.time_step_min_s, min(config.kinetics.time_step_max_s, 0.05)))))
+    substeps = max(1, round(output_dt / max(config.kinetics.time_step_min_s, min(config.kinetics.time_step_max_s, 0.05))))
     dt = output_dt / substeps
     total_offgas = 0.0
     total_precip = 0.0
@@ -780,7 +1034,11 @@ def run_transient_case(basis: Step3DesignBasis, config: Step3Config, control_wor
             if d["operator_action"] and state.trip_latched:
                 state.secondary_flow_frac = max(state.secondary_flow_frac, 0.55)
                 state.heat_sink_frac = max(state.heat_sink_frac, 0.70)
-            if state.trip_latched and state.power_frac <= 0.03 and state.fuel_temp_c <= (650.0 if basis.salt_family == "chloride" else 620.0):
+            if (
+                state.trip_latched
+                and state.power_frac <= 0.03
+                and state.fuel_temp_c <= (650.0 if basis.salt_family == "chloride" else 620.0)
+            ):
                 state.stable_end_state = True
         rows.append(
             {
@@ -804,29 +1062,39 @@ def run_transient_case(basis: Step3DesignBasis, config: Step3Config, control_wor
                 **{f"rho_{k}_pcm": v for k, v in state.reactivity_components_pcm.items()},
             }
         )
-        precursor_rows.append({
-            "time_s": float(time_s),
-            **{f"precursor_{r.region_id}": float(state.precursor_matrix[:, idx].sum()) for idx, r in enumerate(basis.regions)},
-            **{f"group_{g+1}": float(state.precursor_matrix[g].sum()) for g in range(state.precursor_matrix.shape[0])},
-        })
-        chem_rows.append({
-            "time_s": float(time_s),
-            "dissolved_noble_gas_kg": state.dissolved_noble_gas_kg,
-            "holdup_noble_gas_kg": state.holdup_noble_gas_kg,
-            "dissolved_poison_kg": state.dissolved_poison_kg,
-            "precipitated_poison_kg": state.precipitated_poison_kg,
-            "precipitated_fissile_kg": state.precipitated_fissile_kg,
-            "xenon_poison_frac": state.xenon_poison_frac,
-            "redox_index": state.redox_index,
-        })
+        precursor_rows.append(
+            {
+                "time_s": float(time_s),
+                **{f"precursor_{r.region_id}": float(state.precursor_matrix[:, idx].sum()) for idx, r in enumerate(basis.regions)},
+                **{f"group_{g + 1}": float(state.precursor_matrix[g].sum()) for g in range(state.precursor_matrix.shape[0])},
+            }
+        )
+        chem_rows.append(
+            {
+                "time_s": float(time_s),
+                "dissolved_noble_gas_kg": state.dissolved_noble_gas_kg,
+                "holdup_noble_gas_kg": state.holdup_noble_gas_kg,
+                "dissolved_poison_kg": state.dissolved_poison_kg,
+                "precipitated_poison_kg": state.precipitated_poison_kg,
+                "precipitated_fissile_kg": state.precipitated_fissile_kg,
+                "xenon_poison_frac": state.xenon_poison_frac,
+                "redox_index": state.redox_index,
+            }
+        )
         if int(time_s) == int(config.transient.event_time_s):
             events.append({"time_s": float(time_s), "event": f"Event initiated: {scenario_label(config.transient.scenario)}"})
         if state.trip_latched and not any(e["event"] == "Protective trip latched" for e in events):
             events.append({"time_s": float(time_s), "event": "Protective trip latched"})
         if state.drain_open and not any(e["event"] == "Drain path opened" for e in events):
             events.append({"time_s": float(time_s), "event": "Drain path opened"})
-        if np.isclose(time_s, 0.0) or np.isclose(time_s, times[len(times)//2]) or np.isclose(time_s, times[-1]):
-            radial, axial, snap = _generate_flux_maps(basis, _mesh_shape(config.monte_carlo.tally_resolution), state.rod_insertion_frac, state.fuel_temp_c, max(state.power_frac, 1e-5))
+        if np.isclose(time_s, 0.0) or np.isclose(time_s, times[len(times) // 2]) or np.isclose(time_s, times[-1]):
+            radial, axial, _snap = _generate_flux_maps(
+                basis,
+                _mesh_shape(config.monte_carlo.tally_resolution),
+                state.rod_insertion_frac,
+                state.fuel_temp_c,
+                max(state.power_frac, 1e-5),
+            )
             key = f"t_{int(time_s):05d}s"
             snapshots[f"{key}_radial"] = radial
             snapshots[f"{key}_axial"] = axial
@@ -841,7 +1109,9 @@ def run_transient_case(basis: Step3DesignBasis, config: Step3Config, control_wor
         min_shutdown_margin_pcm=float(control_worth_total_pcm - max(frame["rho_total_pcm"].max(), 0.0)),
         trip_latched=bool(frame["trip_latched"].max()),
         drain_opened=bool(frame["drain_open"].max()),
-        stable_end_state=bool(state.stable_end_state or (frame["power_frac"].iloc[-1] < 0.05 and frame["fuel_temp_c"].iloc[-1] < frame["fuel_temp_c"].max())),
+        stable_end_state=bool(
+            state.stable_end_state or (frame["power_frac"].iloc[-1] < 0.05 and frame["fuel_temp_c"].iloc[-1] < frame["fuel_temp_c"].max())
+        ),
         total_offgas_removed_kg=float(total_offgas),
         total_precipitated_kg=float(total_precip),
         peak_xenon_poison_frac=float(chem["xenon_poison_frac"].max()),

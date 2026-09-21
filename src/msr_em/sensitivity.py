@@ -9,6 +9,7 @@ making it ideal for stacked-area "sensitivity budget" plots over time.
 
 Reference: Saltelli et al. (2008) "Global Sensitivity Analysis: The Primer".
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -20,8 +21,8 @@ import plotly.graph_objects as go
 
 from .plot_config import COLOR_SCALE_CATEGORICAL, _hex_to_rgba
 
-
 # ── Data types ────────────────────────────────────────────────────────────────
+
 
 @dataclass
 class UncertainParam:
@@ -35,6 +36,7 @@ class UncertainParam:
 
 
 # ── Sampling & statistics ─────────────────────────────────────────────────────
+
 
 def _lhs(n: int, k: int, rng: np.random.Generator) -> np.ndarray:
     """Latin Hypercube samples, unit hypercube [0,1]^k, shape (n, k)."""
@@ -75,7 +77,7 @@ def _src2_row(X: np.ndarray, y: np.ndarray) -> np.ndarray:
         return np.full(X.shape[1], 1.0 / X.shape[1])
     ys /= np.sqrt(var_y)
     beta, *_ = np.linalg.lstsq(Xs, ys, rcond=None)
-    b2 = beta ** 2
+    b2 = beta**2
     total = b2.sum()
     if total < 1e-12:
         return np.full(X.shape[1], 1.0 / X.shape[1])
@@ -124,49 +126,64 @@ def compute_sensitivity(
 
 # ── Uncertain parameter definitions ──────────────────────────────────────────
 
+
 def simulation_uncertain_params(package: Any) -> list[UncertainParam]:
     """Uncertain physical parameters for the Simulation Lab reduced-order model."""
     d = package.simulation_defaults
     return [
         UncertainParam(
-            "nominal_power_mwth", "Nominal thermal power",
-            d.nominal_power_mwth, d.nominal_power_mwth * 0.93, d.nominal_power_mwth * 1.07,
-            "Rated thermal output uncertainty", "MWth",
+            "nominal_power_mwth",
+            "Nominal thermal power",
+            d.nominal_power_mwth,
+            d.nominal_power_mwth * 0.93,
+            d.nominal_power_mwth * 1.07,
+            "Rated thermal output uncertainty",
+            "MWth",
         ),
         UncertainParam(
-            "negative_temp_feedback_pcm_per_c", "Temp. feedback coefficient",
+            "negative_temp_feedback_pcm_per_c",
+            "Temp. feedback coefficient",
             d.negative_temp_feedback_pcm_per_c,
             d.negative_temp_feedback_pcm_per_c * 0.80,
             d.negative_temp_feedback_pcm_per_c * 1.20,
-            "Doppler + density feedback magnitude uncertainty", "pcm/°C",
+            "Doppler + density feedback magnitude uncertainty",
+            "pcm/°C",
         ),
         UncertainParam(
-            "primary_heat_transfer_mw_per_c", "Primary HX transfer coeff.",
+            "primary_heat_transfer_mw_per_c",
+            "Primary HX transfer coeff.",
             d.primary_heat_transfer_mw_per_c,
             d.primary_heat_transfer_mw_per_c * 0.80,
             d.primary_heat_transfer_mw_per_c * 1.20,
-            "Primary heat-exchanger UA uncertainty", "MW/°C",
+            "Primary heat-exchanger UA uncertainty",
+            "MW/°C",
         ),
         UncertainParam(
-            "sink_heat_transfer_mw_per_c", "Sink HX transfer coeff.",
+            "sink_heat_transfer_mw_per_c",
+            "Sink HX transfer coeff.",
             d.sink_heat_transfer_mw_per_c,
             d.sink_heat_transfer_mw_per_c * 0.80,
             d.sink_heat_transfer_mw_per_c * 1.20,
-            "Secondary / ultimate-sink heat-exchanger UA uncertainty", "MW/°C",
+            "Secondary / ultimate-sink heat-exchanger UA uncertainty",
+            "MW/°C",
         ),
         UncertainParam(
-            "nominal_primary_flow_kg_s", "Primary loop flow",
+            "nominal_primary_flow_kg_s",
+            "Primary loop flow",
             d.nominal_primary_flow_kg_s,
             d.nominal_primary_flow_kg_s * 0.92,
             d.nominal_primary_flow_kg_s * 1.08,
-            "Nominal primary salt mass-flow rate uncertainty", "kg/s",
+            "Nominal primary salt mass-flow rate uncertainty",
+            "kg/s",
         ),
         UncertainParam(
-            "fuel_thermal_capacity_mj_per_c", "Fuel thermal capacity",
+            "fuel_thermal_capacity_mj_per_c",
+            "Fuel thermal capacity",
             d.fuel_thermal_capacity_mj_per_c,
             d.fuel_thermal_capacity_mj_per_c * 0.85,
             d.fuel_thermal_capacity_mj_per_c * 1.15,
-            "Primary-loop salt + structure heat capacity uncertainty", "MJ/°C",
+            "Primary-loop salt + structure heat capacity uncertainty",
+            "MJ/°C",
         ),
     ]
 
@@ -177,44 +194,58 @@ def step3_uncertain_params(bundle: Any) -> list[UncertainParam]:
     tc, ch, ki = cfg.transient, cfg.chemistry, cfg.kinetics
     return [
         UncertainParam(
-            "reactivity_step_pcm", "Reactivity insertion magnitude",
+            "reactivity_step_pcm",
+            "Reactivity insertion magnitude",
             tc.reactivity_step_pcm,
-            tc.reactivity_step_pcm * 0.70, tc.reactivity_step_pcm * 1.30,
-            "Uncertain magnitude of initiating reactivity event", "pcm",
+            tc.reactivity_step_pcm * 0.70,
+            tc.reactivity_step_pcm * 1.30,
+            "Uncertain magnitude of initiating reactivity event",
+            "pcm",
         ),
         UncertainParam(
-            "load_follow_target_frac", "Load-follow demand target",
+            "load_follow_target_frac",
+            "Load-follow demand target",
             tc.load_follow_target_frac,
-            tc.load_follow_target_frac * 0.85, tc.load_follow_target_frac * 1.15,
-            "Uncertain final demand set-point", "pu",
+            tc.load_follow_target_frac * 0.85,
+            tc.load_follow_target_frac * 1.15,
+            "Uncertain final demand set-point",
+            "pu",
         ),
         UncertainParam(
-            "offgas_stripping_factor", "Off-gas stripping efficiency",
+            "offgas_stripping_factor",
+            "Off-gas stripping efficiency",
             ch.offgas_stripping_factor,
             max(0.1, ch.offgas_stripping_factor * 0.60),
             ch.offgas_stripping_factor * 1.40,
-            "Noble-gas removal efficiency (covers sparger / cover-gas uncertainty)", "",
+            "Noble-gas removal efficiency (covers sparger / cover-gas uncertainty)",
+            "",
         ),
         UncertainParam(
-            "holdup_volume_m3", "Off-gas holdup volume",
+            "holdup_volume_m3",
+            "Off-gas holdup volume",
             ch.holdup_volume_m3,
             max(0.5, ch.holdup_volume_m3 * 0.60),
             ch.holdup_volume_m3 * 1.40,
-            "Cover-gas / holdup-vessel design volume uncertainty", "m³",
+            "Cover-gas / holdup-vessel design volume uncertainty",
+            "m³",
         ),
         UncertainParam(
-            "cleanup_factor", "Salt cleanup factor",
+            "cleanup_factor",
+            "Salt cleanup factor",
             ch.cleanup_factor,
             max(0.1, ch.cleanup_factor * 0.70),
             ch.cleanup_factor * 1.30,
-            "Online processing / cleanup efficiency uncertainty", "",
+            "Online processing / cleanup efficiency uncertainty",
+            "",
         ),
         UncertainParam(
-            "branch_refresh_threshold_pcm", "Branch refresh threshold",
+            "branch_refresh_threshold_pcm",
+            "Branch refresh threshold",
             ki.branch_refresh_threshold_pcm,
             ki.branch_refresh_threshold_pcm * 0.50,
             ki.branch_refresh_threshold_pcm * 2.00,
-            "Feedback interpolation refresh threshold (numerical model fidelity)", "pcm",
+            "Feedback interpolation refresh threshold (numerical model fidelity)",
+            "pcm",
         ),
     ]
 
@@ -225,51 +256,64 @@ def step4_uncertain_params(bundle: Any) -> list[UncertainParam]:
     h, t, m = cfg.hydraulics, cfg.thermal, cfg.mechanics
     return [
         UncertainParam(
-            "friction_multiplier", "Pipe friction multiplier",
+            "friction_multiplier",
+            "Pipe friction multiplier",
             h.friction_multiplier,
             max(0.30, h.friction_multiplier * 0.70),
             h.friction_multiplier * 1.50,
-            "Darcy friction-factor / form-loss uncertainty", "",
+            "Darcy friction-factor / form-loss uncertainty",
+            "",
         ),
         UncertainParam(
-            "fouling_fraction", "HX fouling fraction",
+            "fouling_fraction",
+            "HX fouling fraction",
             max(0.01, h.fouling_fraction),
             0.0,
             min(0.60, h.fouling_fraction + 0.10),
-            "Heat-exchanger fouling build-up uncertainty", "",
+            "Heat-exchanger fouling build-up uncertainty",
+            "",
         ),
         UncertainParam(
-            "pump_coastdown_time_s", "Pump coastdown time",
+            "pump_coastdown_time_s",
+            "Pump coastdown time",
             h.pump_coastdown_time_s,
             h.pump_coastdown_time_s * 0.75,
             h.pump_coastdown_time_s * 1.25,
-            "Pump inertia / motor rundown time-constant uncertainty", "s",
+            "Pump inertia / motor rundown time-constant uncertainty",
+            "s",
         ),
         UncertainParam(
-            "decay_heat_multiplier", "Decay heat multiplier",
+            "decay_heat_multiplier",
+            "Decay heat multiplier",
             t.decay_heat_multiplier,
             t.decay_heat_multiplier * 0.88,
             t.decay_heat_multiplier * 1.12,
-            "ANS-5.1 / fission-product decay-heat curve multiplier", "",
+            "ANS-5.1 / fission-product decay-heat curve multiplier",
+            "",
         ),
         UncertainParam(
-            "fatigue_damage_scale", "Fatigue damage scale",
+            "fatigue_damage_scale",
+            "Fatigue damage scale",
             m.fatigue_damage_scale,
             m.fatigue_damage_scale * 0.60,
             m.fatigue_damage_scale * 1.60,
-            "Thermal-fatigue damage accumulation rate uncertainty", "",
+            "Thermal-fatigue damage accumulation rate uncertainty",
+            "",
         ),
         UncertainParam(
-            "roughness_multiplier", "Surface roughness multiplier",
+            "roughness_multiplier",
+            "Surface roughness multiplier",
             h.roughness_multiplier,
             max(0.30, h.roughness_multiplier * 0.70),
             h.roughness_multiplier * 1.50,
-            "Equivalent sand roughness / surface finish uncertainty", "",
+            "Equivalent sand roughness / surface finish uncertainty",
+            "",
         ),
     ]
 
 
 # ── Model runners ─────────────────────────────────────────────────────────────
+
 
 def run_simulation_sensitivity(
     package: Any,
@@ -357,6 +401,7 @@ def run_step3_sensitivity(
         _use_fast_path = True
     else:
         from .step3_engine import run_step3_analysis
+
         _basis = None
         _control_worth = 0.0
         _use_fast_path = False
@@ -457,6 +502,7 @@ def run_step4_sensitivity(
 
 # ── Plotting ──────────────────────────────────────────────────────────────────
 
+
 def plot_sensitivity_stack(
     sens_df: pd.DataFrame,
     params: list[UncertainParam],
@@ -481,21 +527,17 @@ def plot_sensitivity_stack(
                 mode="lines",
                 line={"width": 0.8, "color": hex_col},
                 fillcolor=_hex_to_rgba(hex_col, 0.70),
-                hovertemplate=(
-                    f"<b>{p.label}</b><br>"
-                    "Time: %{x:.1f} s<br>"
-                    "Sensitivity: %{y:.3f}<extra></extra>"
-                ),
+                hovertemplate=(f"<b>{p.label}</b><br>Time: %{{x:.1f}} s<br>Sensitivity: %{{y:.3f}}<extra></extra>"),
             )
         )
     fig.update_layout(
         title=f"{title}<br><sup>QoI: {qoi_label}  |  normalized SRC² (Sobol proxy, sums to 1)</sup>",
         template="plotly_white",
         height=460,
-        margin=dict(l=65, r=25, t=90, b=140),
+        margin={"l": 65, "r": 25, "t": 90, "b": 140},
         xaxis_title="Time (s)",
-        yaxis=dict(title="Sensitivity index", range=[0, 1], tickformat=".0%"),
-        legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="center", x=0.5),
+        yaxis={"title": "Sensitivity index", "range": [0, 1], "tickformat": ".0%"},
+        legend={"orientation": "h", "yanchor": "top", "y": -0.22, "xanchor": "center", "x": 0.5},
         hovermode="x unified",
     )
     return fig
@@ -532,8 +574,8 @@ def plot_sensitivity_bar(
         title=f"Time-averaged sensitivity ranking — {qoi_label}",
         template="plotly_white",
         height=60 + 45 * len(active),
-        margin=dict(l=65, r=80, t=65, b=50),
-        xaxis=dict(title="Mean sensitivity index", tickformat=".0%", range=[0, max(fracs) * 1.25]),
-        yaxis=dict(autorange="reversed"),
+        margin={"l": 65, "r": 80, "t": 65, "b": 50},
+        xaxis={"title": "Mean sensitivity index", "tickformat": ".0%", "range": [0, max(fracs) * 1.25]},
+        yaxis={"autorange": "reversed"},
     )
     return fig

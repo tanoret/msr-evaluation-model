@@ -1,0 +1,200 @@
+# Molten salt thermophysical properties.
+#
+# TEMPERATURE IS KELVIN IN EVERY CORRELATION IN THIS FILE. The legacy engines work in Celsius and
+# were not consistent about it; conversion now happens once, in properties.salt().
+#
+# `source` must be a key in properties/citations.py. Two of those keys have kind="internal", which
+# means the value is NOT traceable to a measurement:
+#
+#   legacy_reduced_order          - inherited from this repo's own pre-P1 engine code
+#   derived_from_density_correlation - computed from the rho(T) fit above it, not measured
+#
+# Those are used deliberately and are visible to tests (see tests/test_property_provenance.py). A
+# value with an internal source is an acknowledged gap, not a citation. Do not "upgrade" one by
+# attaching a real paper unless you have transcribed the number from that paper.
+#
+# `relative_sigma` is a fractional 1-sigma band; it is converted to an absolute sigma at each
+# evaluation temperature, because a percentage band on a temperature-dependent quantity is not a
+# constant absolute band.
+
+flibe:
+  label: FLiBe (LiF-BeF2, 66-34 mol%)
+  aliases: [lif_bef2, 2lif_bef2]
+  melting_point_k: 732.0        # 459 C liquidus for the 66-34 composition
+  boiling_point_k: 1703.0       # ~1430 C; used for margin-to-boiling, so it must not be guessed low
+  phase_source: romatoski_hu_2017
+  confidence: high
+  properties:
+    density:
+      form: power_series
+      terms: [[2413.0, 0], [-0.488, 1]]
+      unit: kg/m3
+      T_range_k: [732.0, 1000.0]
+      relative_sigma: 0.02
+      source: sohal_2010_inl
+      method: recommended_correlation
+    specific_heat:
+      form: power_series
+      terms: [[2386.0, 0]]
+      unit: J/(kg K)
+      T_range_k: [732.0, 1000.0]
+      relative_sigma: 0.03
+      source: romatoski_hu_2017
+      method: recommended_constant
+    viscosity:
+      form: arrhenius
+      prefactor: 1.16e-4
+      activation_k: 3755.0
+      unit: Pa s
+      T_range_k: [750.0, 1000.0]
+      relative_sigma: 0.20
+      source: sohal_2010_inl
+      method: recommended_correlation
+    thermal_conductivity:
+      # FLiBe conductivity measurements scatter widely; the 15 % band is the scatter, not a fit error.
+      form: power_series
+      terms: [[0.629, 0], [0.0005, 1]]
+      unit: W/(m K)
+      T_range_k: [773.0, 1073.0]
+      relative_sigma: 0.15
+      source: sohal_2010_inl
+      method: recommended_correlation
+
+flinak:
+  label: FLiNaK (LiF-NaF-KF, 46.5-11.5-42 mol%)
+  aliases: [lif_naf_kf]
+  melting_point_k: 727.0        # 454 C eutectic
+  boiling_point_k: 1843.0
+  phase_source: sohal_2010_inl
+  confidence: high
+  properties:
+    density:
+      form: power_series
+      terms: [[2579.3, 0], [-0.624, 1]]
+      unit: kg/m3
+      T_range_k: [940.0, 1170.0]
+      relative_sigma: 0.02
+      source: sohal_2010_inl
+      method: recommended_correlation
+    specific_heat:
+      form: power_series
+      terms: [[1883.0, 0]]
+      unit: J/(kg K)
+      T_range_k: [940.0, 1170.0]
+      relative_sigma: 0.10
+      source: sohal_2010_inl
+      method: recommended_constant
+    viscosity:
+      form: arrhenius
+      prefactor: 4.0e-5
+      activation_k: 4170.0
+      unit: Pa s
+      T_range_k: [940.0, 1170.0]
+      relative_sigma: 0.20
+      source: sohal_2010_inl
+      method: recommended_correlation
+    thermal_conductivity:
+      # The FLiNaK conductivity literature disagrees by roughly a factor of two. The 25 % band
+      # understates that disagreement but is the widest value the downstream Prandtl guard tolerates;
+      # STATUS.md carries this as an open gap rather than pretending the band is adequate.
+      form: power_series
+      terms: [[0.36, 0], [5.6e-4, 1]]
+      unit: W/(m K)
+      T_range_k: [940.0, 1170.0]
+      relative_sigma: 0.25
+      source: sohal_2010_inl
+      method: recommended_correlation
+
+nacl_mgcl2:
+  label: NaCl-MgCl2 chloride coolant salt
+  aliases: []
+  melting_point_k: 718.0
+  boiling_point_k: 1685.0
+  phase_source: legacy_reduced_order
+  confidence: legacy_unverified
+  properties:
+    # These are the pre-P1 step4_engine coefficients, converted from Celsius to kelvin and nothing
+    # more. MSTDB-TP carries measured NaCl-MgCl2 data; transcribing it is an open cited-data task,
+    # exactly like populating scenario frequencies in P6. Until then the provenance is internal and
+    # the sigma is deliberately wide enough to cover being wrong.
+    density:
+      form: power_series
+      terms: [[4522.3530, 0], [-0.62, 1]]    # exactly 3950 - 0.62*(T_C - 650), rewritten in kelvin
+      unit: kg/m3
+      T_range_k: [723.0, 1123.0]
+      relative_sigma: 0.15
+      source: legacy_reduced_order
+      method: legacy_value_pending_mstdb_transcription
+    specific_heat:
+      form: power_series
+      terms: [[1013.8330, 0], [0.18, 1]]     # exactly 1180 + 0.18*(T_C - 650)
+      unit: J/(kg K)
+      T_range_k: [723.0, 1123.0]
+      relative_sigma: 0.15
+      source: legacy_reduced_order
+      method: legacy_value_pending_mstdb_transcription
+    viscosity:
+      # Exact rewrite of 0.018*exp(-0.0045*(T_C - 500)) in kelvin, not a refit: an Arrhenius
+      # refit of this fit was 55 % off at 450 C, which would have added a conversion artefact on
+      # top of an already unsourced number.
+      form: exponential
+      prefactor: 0.5837931693
+      rate_per_k: -0.0045
+      unit: Pa s
+      T_range_k: [723.0, 1123.0]
+      relative_sigma: 0.30
+      source: legacy_reduced_order
+      method: legacy_value_pending_mstdb_transcription
+    thermal_conductivity:
+      form: power_series
+      terms: [[0.3876850, 0], [1.0e-4, 1]]   # exactly 0.48 + 1.0e-4*(T_C - 650)
+      unit: W/(m K)
+      T_range_k: [723.0, 1123.0]
+      relative_sigma: 0.25
+      source: legacy_reduced_order
+      method: legacy_value_pending_mstdb_transcription
+
+kcl_zrcl4:
+  label: KCl-ZrCl4 chloride salt
+  aliases: []
+  melting_point_k: 703.0
+  boiling_point_k: 1573.0
+  phase_source: legacy_reduced_order
+  confidence: legacy_unverified
+  properties:
+    # KCl-ZrCl4 is volatile and its properties differ materially from NaCl-MgCl2, but the pre-P1 code
+    # gave every chloride the same numbers. Carrying that forward under an internal source with a wide
+    # band is honest; silently reusing NaCl-MgCl2 data under a real citation would not be.
+    density:
+      form: power_series
+      terms: [[4522.3530, 0], [-0.62, 1]]
+      unit: kg/m3
+      T_range_k: [723.0, 1073.0]
+      relative_sigma: 0.20
+      source: legacy_reduced_order
+      method: legacy_value_shared_across_all_chlorides_pending_transcription
+    specific_heat:
+      form: power_series
+      terms: [[1013.8330, 0], [0.18, 1]]
+      unit: J/(kg K)
+      T_range_k: [723.0, 1073.0]
+      relative_sigma: 0.20
+      source: legacy_reduced_order
+      method: legacy_value_shared_across_all_chlorides_pending_transcription
+    viscosity:
+      form: exponential
+      prefactor: 0.5837931693
+      rate_per_k: -0.0045
+      unit: Pa s
+      T_range_k: [723.0, 1073.0]
+      relative_sigma: 0.35
+      source: legacy_reduced_order
+      method: legacy_value_shared_across_all_chlorides_pending_transcription
+    thermal_conductivity:
+      form: power_series
+      terms: [[0.3876850, 0], [1.0e-4, 1]]
+      unit: W/(m K)
+      T_range_k: [723.0, 1073.0]
+      relative_sigma: 0.30
+      source: legacy_reduced_order
+      method: legacy_value_shared_across_all_chlorides_pending_transcription

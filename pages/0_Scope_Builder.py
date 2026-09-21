@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -10,12 +9,18 @@ import pandas as pd
 import streamlit as st
 from pydantic import ValidationError
 
-ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from msr_scope_v1 import (  # noqa: E402
+from msr_em import activation_matrix, build_variant_profile
+from msr_em.help_system import render_global_help_sidebar
+from msr_em.ui_theme import (
+    inject_pro_theme,
+    render_card_grid,
+    render_contextual_help,
+    render_help_box,
+    render_hero,
+    render_kpi_row,
+    render_section_header,
+)
+from msr_scope_v1 import (
     PROFILE_PRESETS,
     ScopeV1,
     build_default_scope,
@@ -25,12 +30,9 @@ from msr_scope_v1 import (  # noqa: E402
     findings_by_severity,
     load_scope_data,
 )
-from msr_em import activation_matrix, build_variant_profile, readiness_items  # noqa: E402
-from msr_em.ui_theme import inject_pro_theme, render_card_grid, render_hero, render_kpi_row, render_contextual_help, render_section_header, render_help_box  # noqa: E402
-from msr_em.help_system import render_global_help_sidebar  # noqa: E402
-
-from msr_scope_v1.catalogs import (  # noqa: E402
+from msr_scope_v1.catalogs import (
     ACCEPTANCE_BOOLEAN_FIELDS,
+    ACCEPTANCE_PROFILES,
     ACCEPTANCE_TYPES,
     ANALYSIS_BASES,
     ANALYSIS_POSTURES,
@@ -47,7 +49,6 @@ from msr_scope_v1.catalogs import (  # noqa: E402
     DRAIN_SYSTEMS,
     EVENT_CATEGORIES,
     FUEL_FORMS,
-    grouped_catalog,
     HEAT_SINK_BASES,
     INTERLOCK_OPTIONS,
     INTERMEDIATE_LOOP_OPTIONS,
@@ -85,7 +86,7 @@ from msr_scope_v1.catalogs import (  # noqa: E402
     UNCERTAINTY_MODES,
     VALIDATION_BASES,
     VALIDATION_DATA_TYPES,
-    ACCEPTANCE_PROFILES,
+    grouped_catalog,
 )
 
 st.set_page_config(
@@ -331,21 +332,30 @@ def render_header(scope: ScopeV1 | None, findings: dict[str, list[Any]] | None, 
         "Define the formal scope contract that drives autonomous plant design, OpenMC-ready neutronics, thermal-hydraulic assembly, controls, and future deployment workflows.",
         [scope_tag, mode_tag, f"{selected_count} selected list items", f"{completion:.0%} complete"],
     )
-    render_kpi_row([
-        {"label": "Completion", "value": f"{completion:.0%}", "detail": "Population of the Step 1 scope contract"},
-        {"label": "Schema errors", "value": str(error_count), "detail": "Blocking issues for downstream activation"},
-        {"label": "Warnings", "value": str(warning_count), "detail": "Business-rule findings to review"},
-        {"label": "Downstream status", "value": "Ready" if not error_count else "Needs fixes", "detail": "Whether the current scope can drive Step 2-4 pages"},
-    ])
+    render_kpi_row(
+        [
+            {"label": "Completion", "value": f"{completion:.0%}", "detail": "Population of the Step 1 scope contract"},
+            {"label": "Schema errors", "value": str(error_count), "detail": "Blocking issues for downstream activation"},
+            {"label": "Warnings", "value": str(warning_count), "detail": "Business-rule findings to review"},
+            {
+                "label": "Downstream status",
+                "value": "Ready" if not error_count else "Needs fixes",
+                "detail": "Whether the current scope can drive Step 2-4 pages",
+            },
+        ]
+    )
 
     try:
         profile_scope = scope or ScopeV1.model_validate(data)
         profile = build_variant_profile(profile_scope)
-        render_card_grid([
-            {"title": "Variant profile", "detail": profile.title},
-            {"title": "Layout mode", "detail": profile.layout_mode},
-            {"title": "Priority transients", "detail": ", ".join(profile.recommended_transients[:3])},
-        ], columns_per_row=3)
+        render_card_grid(
+            [
+                {"title": "Variant profile", "detail": profile.title},
+                {"title": "Layout mode", "detail": profile.layout_mode},
+                {"title": "Priority transients", "detail": ", ".join(profile.recommended_transients[:3])},
+            ],
+            columns_per_row=3,
+        )
     except Exception:
         pass
 
@@ -354,9 +364,7 @@ def render_sidebar(scope: ScopeV1 | None, findings: dict[str, list[Any]] | None,
     with st.sidebar:
         st.header("Navigation")
         st.caption("Step 2, Step 3, and Step 4 pages are available from the multipage menu.")
-        st.session_state.step_index = STEP_LABELS.index(
-            st.radio("Wizard step", STEP_LABELS, index=st.session_state.step_index)
-        )
+        st.session_state.step_index = STEP_LABELS.index(st.radio("Wizard step", STEP_LABELS, index=st.session_state.step_index))
 
         st.divider()
         render_global_help_sidebar()
@@ -369,7 +377,7 @@ def render_sidebar(scope: ScopeV1 | None, findings: dict[str, list[Any]] | None,
                 payload = load_scope_data(raw_text, Path(uploaded.name).suffix)
                 apply_loaded_payload(payload)
                 st.success("Scope file loaded.")
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 st.error(f"Could not load scope file: {exc}")
         if st.button("Reset to default scope", use_container_width=True):
             reset_scope_data()
@@ -408,21 +416,30 @@ def render_sidebar(scope: ScopeV1 | None, findings: dict[str, list[Any]] | None,
 def render_mission_step() -> None:
     render_section_header(
         "Mission and Study Mode",
-        "Define the purpose, context, and objectives of your MSR evaluation. These selections establish the analysis framework and activate relevant downstream modules."
+        "Define the purpose, context, and objectives of your MSR evaluation. These selections establish the analysis framework and activate relevant downstream modules.",
     )
 
     render_help_box(
         "What is this step?",
         "The Mission step establishes the 'why' of your analysis. Decision context determines regulatory vs. research posture, lifecycle phase affects design maturity assumptions, and primary objectives activate specific physics modules and output packages.",
-        "🎯"
+        "🎯",
     )
 
     c1, c2, c3 = st.columns(3)
     with c1:
-        render_single_select("Decision context", "intent.decision_context", DECISION_CONTEXTS, "Regulatory, research, or conceptual design context")
-        render_single_select("Lifecycle phase", "intent.lifecycle_phase", LIFECYCLE_PHASES, "Pre-conceptual, conceptual, preliminary, or detailed design phase")
+        render_single_select(
+            "Decision context", "intent.decision_context", DECISION_CONTEXTS, "Regulatory, research, or conceptual design context"
+        )
+        render_single_select(
+            "Lifecycle phase",
+            "intent.lifecycle_phase",
+            LIFECYCLE_PHASES,
+            "Pre-conceptual, conceptual, preliminary, or detailed design phase",
+        )
     with c2:
-        render_single_select("Analysis posture", "intent.analysis_posture", ANALYSIS_POSTURES, "Conservative, best-estimate, or optimistic analysis approach")
+        render_single_select(
+            "Analysis posture", "intent.analysis_posture", ANALYSIS_POSTURES, "Conservative, best-estimate, or optimistic analysis approach"
+        )
         render_single_select("Comparison mode", "intent.comparison_mode", COMPARISON_MODES, "Standalone analysis or comparative study mode")
     with c3:
         render_single_select("Time horizon", "intent.time_horizon", TIME_HORIZONS, "Near-term or long-term analysis timeframe")
@@ -439,13 +456,13 @@ def render_mission_step() -> None:
 def render_design_step() -> None:
     render_section_header(
         "Design Variant and Plant Basis",
-        "Specify the reactor type, fuel chemistry, neutron spectrum, and major plant configuration. This drives the autonomous plant synthesis in Step 2."
+        "Specify the reactor type, fuel chemistry, neutron spectrum, and major plant configuration. This drives the autonomous plant synthesis in Step 2.",
     )
 
     render_help_box(
         "Understanding Design Configuration",
         "Fuel form determines whether you have flowing liquid fuel or static solid fuel. Salt family (fluoride/chloride) affects neutronics and chemistry. Neutron spectrum (thermal/fast/epithermal) drives moderator requirements. These choices cascade through all downstream analysis.",
-        "⚛️"
+        "⚛️",
     )
 
     c1, c2, c3 = st.columns(3)
@@ -507,13 +524,13 @@ def render_design_step() -> None:
 def render_model_boundary_step() -> None:
     render_section_header(
         "Model Boundary and Operating Basis",
-        "Define the physical system scope, simulation fidelity, physics coupling, and operating envelope for your evaluation model."
+        "Define the physical system scope, simulation fidelity, physics coupling, and operating envelope for your evaluation model.",
     )
 
     render_help_box(
         "Defining Simulation Scope",
         "Modeled domains determine what physical systems are included (core, heat exchangers, etc.). Physics modules select which phenomena are modeled (neutronics, thermal-hydraulics, chemistry). Spatial/temporal fidelity affects resolution and runtime. Coupling level determines how tightly physics are integrated.",
-        "🔬"
+        "🔬",
     )
 
     c1, c2 = st.columns(2)
@@ -560,13 +577,13 @@ def render_model_boundary_step() -> None:
 def render_metrics_step() -> None:
     render_section_header(
         "Figures of Merit",
-        "Select performance metrics and define their roles as constraints, optimization targets, or report-only outputs."
+        "Select performance metrics and define their roles as constraints, optimization targets, or report-only outputs.",
     )
 
     render_help_box(
         "Metrics and Performance Tracking",
         "Select metrics that align with your primary objectives. Role determines how each metric is used: constraints define limits, optimization targets drive design search, report-only outputs are tracked but not enforced. Priority helps focus analysis resources.",
-        "📊"
+        "📊",
     )
 
     render_grouped_multiselects(
@@ -622,21 +639,21 @@ def render_metrics_step() -> None:
         },
         key="widget::metric_editor",
     )
-    set_nested("figures_of_merit.metric_role", dict(zip(edited_df["metric_key"], edited_df["role"])))
-    set_nested("figures_of_merit.metric_priority", dict(zip(edited_df["metric_key"], edited_df["priority"])))
-    set_nested("figures_of_merit.acceptance_type", dict(zip(edited_df["metric_key"], edited_df["acceptance_type"])))
+    set_nested("figures_of_merit.metric_role", dict(zip(edited_df["metric_key"], edited_df["role"], strict=False)))
+    set_nested("figures_of_merit.metric_priority", dict(zip(edited_df["metric_key"], edited_df["priority"], strict=False)))
+    set_nested("figures_of_merit.acceptance_type", dict(zip(edited_df["metric_key"], edited_df["acceptance_type"], strict=False)))
 
 
 def render_safety_basis_step() -> None:
     render_section_header(
         "Safety Basis, PIRT, Scenarios, and Acceptance Criteria",
-        "Establish the safety framework, identify important phenomena, select event scenarios, and define acceptance limits."
+        "Establish the safety framework, identify important phenomena, select event scenarios, and define acceptance limits.",
     )
 
     render_help_box(
         "Safety and Acceptance Framework",
         "PIRT (Phenomena Identification and Ranking Table) identifies governing phenomena. Event categories and scenario families determine which transients to analyze. Acceptance criteria define numerical limits for temperatures, pressures, and releases that must not be exceeded.",
-        "🛡️"
+        "🛡️",
     )
 
     c1, c2 = st.columns(2)
@@ -686,13 +703,13 @@ def render_safety_basis_step() -> None:
 def render_evidence_outputs_step() -> None:
     render_section_header(
         "Controls, Evidence Basis, and Outputs",
-        "Specify control system representation, validation approach, uncertainty treatment, and output packaging requirements."
+        "Specify control system representation, validation approach, uncertainty treatment, and output packaging requirements.",
     )
 
     render_help_box(
         "Evidence and Output Configuration",
         "Controls representation determines whether control logic is explicit, implicit, or parametric. Validation basis specifies what experimental data supports your model. Output package defines which artifacts are generated. Uncertainty mode affects statistical treatment of results.",
-        "📋"
+        "📋",
     )
 
     c1, c2, c3 = st.columns(3)
@@ -790,7 +807,9 @@ def render_review_step(scope: ScopeV1 | None, findings: dict[str, list[Any]] | N
             st.caption("Click to unlock and modify the scope contract. You'll need to re-submit after making changes.")
     else:
         if can_submit:
-            st.info("👉 Your scope is valid and ready to drive downstream model synthesis. Submit the contract to proceed to Step 2: Plant Designer.")
+            st.info(
+                "👉 Your scope is valid and ready to drive downstream model synthesis. Submit the contract to proceed to Step 2: Plant Designer."
+            )
 
             col1, col2 = st.columns([1, 3])
             with col1:
@@ -811,11 +830,14 @@ def render_review_step(scope: ScopeV1 | None, findings: dict[str, list[Any]] | N
     profile = build_variant_profile(scope)
     st.markdown("### Variant intelligence")
     st.write(profile.summary)
-    render_card_grid([
-        {"title": "Active systems", "detail": ", ".join(profile.active_systems[:4])},
-        {"title": "Emphasized metrics", "detail": ", ".join(profile.emphasized_metrics[:4])},
-        {"title": "Operator focus", "detail": ", ".join(profile.operator_focus[:4])},
-    ], columns_per_row=3)
+    render_card_grid(
+        [
+            {"title": "Active systems", "detail": ", ".join(profile.active_systems[:4])},
+            {"title": "Emphasized metrics", "detail": ", ".join(profile.emphasized_metrics[:4])},
+            {"title": "Operator focus", "detail": ", ".join(profile.operator_focus[:4])},
+        ],
+        columns_per_row=3,
+    )
     st.dataframe(activation_matrix(scope), use_container_width=True, hide_index=True)
     summary_tab, payload_tab, schema_tab = st.tabs(["Summary", "Payload", "JSON schema"])
     with summary_tab:

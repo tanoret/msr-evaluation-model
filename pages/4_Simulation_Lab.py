@@ -1,21 +1,12 @@
 from __future__ import annotations
 
-import json
-import sys
-from pathlib import Path
-
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 from pydantic import ValidationError
 
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from msr_em import (  # noqa: E402
+from msr_em import (
     SimulationCaseConfig,
     build_variant_profile,
     scenario_description,
@@ -23,18 +14,18 @@ from msr_em import (  # noqa: E402
     simulate_case,
     synthesize_design,
 )
-from msr_em.analysis_trace import AnalysisTrace, record_simulation_entry  # noqa: E402
-from msr_em.sensitivity import (  # noqa: E402
+from msr_em.analysis_trace import AnalysisTrace, record_simulation_entry
+from msr_em.exports import table_to_csv
+from msr_em.help_system import render_global_help_sidebar
+from msr_em.page_helpers import get_scope_payload, scope_badges, validate_scope_payload, validation_error_text
+from msr_em.plot_config import COLOR_SCALE_CATEGORICAL, PLOTLY_CONFIG, add_uncertainty_envelope
+from msr_em.sensitivity import (
     plot_sensitivity_bar,
     plot_sensitivity_stack,
     run_simulation_sensitivity,
     simulation_uncertain_params,
 )
-from msr_em.exports import table_to_csv  # noqa: E402
-from msr_em.page_helpers import get_scope_payload, scope_badges, validate_scope_payload, validation_error_text  # noqa: E402
-from msr_em.plot_config import COLOR_SCALE_CATEGORICAL, PLOTLY_CONFIG, add_uncertainty_envelope  # noqa: E402
-from msr_em.ui_theme import inject_pro_theme, render_card_grid, render_contextual_help, render_help_box, render_hero, render_kpi_row  # noqa: E402
-from msr_em.help_system import render_global_help_sidebar  # noqa: E402
+from msr_em.ui_theme import inject_pro_theme, render_card_grid, render_contextual_help, render_help_box, render_hero, render_kpi_row
 
 inject_pro_theme()
 render_global_help_sidebar()
@@ -79,7 +70,8 @@ def make_simulation_dashboard(frame: pd.DataFrame, events: list[dict]) -> go.Fig
                 add_uncertainty_envelope(fig, frame["time_s"], y * 1.05, y * 0.95, color, row=1, col=1)
             fig.add_trace(
                 go.Scatter(x=frame["time_s"], y=y, name=name, line={"color": color, "width": 2.5}, mode="lines"),
-                row=1, col=1,
+                row=1,
+                col=1,
             )
             ci += 1
 
@@ -97,7 +89,8 @@ def make_simulation_dashboard(frame: pd.DataFrame, events: list[dict]) -> go.Fig
                 add_uncertainty_envelope(fig, frame["time_s"], y * 1.04, y * 0.96, color, row=2, col=1)
             fig.add_trace(
                 go.Scatter(x=frame["time_s"], y=y, name=name, line={"color": color, "width": 2.5}, mode="lines"),
-                row=2, col=1,
+                row=2,
+                col=1,
             )
             ci += 1
 
@@ -114,7 +107,8 @@ def make_simulation_dashboard(frame: pd.DataFrame, events: list[dict]) -> go.Fig
             color = COLOR_SCALE_CATEGORICAL[ci % len(COLOR_SCALE_CATEGORICAL)]
             fig.add_trace(
                 go.Scatter(x=frame["time_s"], y=frame[col_name], name=name, line={"color": color, "width": 2.5}, mode="lines"),
-                row=3, col=1,
+                row=3,
+                col=1,
             )
             ci += 1
 
@@ -185,12 +179,11 @@ with st.sidebar:
                 _save_trace(st.session_state, loaded)
                 st.success(f"Loaded {len(loaded)} trace entries.")
                 st.rerun()
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 st.error(f"Could not load trace: {exc}")
-        if len(trace) > 0:
-            if st.button("Clear trace", use_container_width=True):
-                _save_trace(st.session_state, AnalysisTrace())
-                st.rerun()
+        if len(trace) > 0 and st.button("Clear trace", use_container_width=True):
+            _save_trace(st.session_state, AnalysisTrace())
+            st.rerun()
 
 # ── Page content ──────────────────────────────────────────────────────────────
 render_hero(
@@ -218,17 +211,24 @@ except ValidationError as exc:
 package = synthesize_design(scope)
 profile = build_variant_profile(scope)
 
-render_hero("Scenario simulation lab", "Quick-turn supervisory and protection simulations generated from the current plant baseline.", scope_badges(scope) + profile.recommended_transients[:2])
-render_card_grid([
-    {"title": "Recommended transient focus", "detail": ", ".join(profile.recommended_transients[:4])},
-    {"title": "Operator focus", "detail": ", ".join(profile.operator_focus[:4])},
-    {"title": "Hazard emphasis", "detail": ", ".join(profile.hazards[:4])},
-], columns_per_row=3)
+render_hero(
+    "Scenario simulation lab",
+    "Quick-turn supervisory and protection simulations generated from the current plant baseline.",
+    scope_badges(scope) + profile.recommended_transients[:2],
+)
+render_card_grid(
+    [
+        {"title": "Recommended transient focus", "detail": ", ".join(profile.recommended_transients[:4])},
+        {"title": "Operator focus", "detail": ", ".join(profile.operator_focus[:4])},
+        {"title": "Hazard emphasis", "detail": ", ".join(profile.hazards[:4])},
+    ],
+    columns_per_row=3,
+)
 
 render_help_box(
     "Simulation Configuration",
     "Select a transient scenario that aligns with your safety objectives. Duration controls total simulation time. Time step affects resolution vs. computation speed. Event time is when the initiating event occurs (e.g., pump trip, reactivity insertion).",
-    "⚙️"
+    "⚙️",
 )
 
 st.markdown("### Configuration Parameters")
@@ -240,7 +240,9 @@ event_time_s = float(config_cols[3].number_input("Event time (s)", min_value=1.0
 
 advanced_cols = st.columns(4)
 demand_final_frac = float(advanced_cols[0].number_input("Load-follow final demand", min_value=0.1, max_value=1.2, value=0.8, step=0.05))
-reactivity_step_pcm = float(advanced_cols[1].number_input("Reactivity step (pcm)", min_value=-2000.0, max_value=2000.0, value=600.0, step=50.0))
+reactivity_step_pcm = float(
+    advanced_cols[1].number_input("Reactivity step (pcm)", min_value=-2000.0, max_value=2000.0, value=600.0, step=50.0)
+)
 manual_trip_time_s = float(advanced_cols[2].number_input("Manual trip time (s)", min_value=1.0, value=300.0, step=10.0))
 show_table_rows = int(advanced_cols[3].number_input("Preview rows", min_value=10, max_value=500, value=100, step=10))
 
@@ -275,12 +277,18 @@ st.markdown("---")
 st.markdown("### Simulation Results Summary")
 st.caption("Key performance indicators from the transient simulation")
 
-render_kpi_row([
-    {"label": "Trip latched", "value": "✓ Yes" if summary.trip_latched else "✗ No", "detail": f"Final mode: {summary.final_mode.replace('_', ' ').title()}"},
-    {"label": "Drain opened", "value": "✓ Yes" if summary.drain_opened else "✗ No", "detail": "Protective drain actuation status"},
-    {"label": "Max fuel temp", "value": f"{summary.max_fuel_temp_c:.1f} °C", "detail": "Peak temperature during transient"},
-    {"label": "Min primary flow", "value": f"{summary.min_primary_flow_frac:.2f} pu", "detail": "Minimum normalized primary flow"},
-])
+render_kpi_row(
+    [
+        {
+            "label": "Trip latched",
+            "value": "✓ Yes" if summary.trip_latched else "✗ No",
+            "detail": f"Final mode: {summary.final_mode.replace('_', ' ').title()}",
+        },
+        {"label": "Drain opened", "value": "✓ Yes" if summary.drain_opened else "✗ No", "detail": "Protective drain actuation status"},
+        {"label": "Max fuel temp", "value": f"{summary.max_fuel_temp_c:.1f} °C", "detail": "Peak temperature during transient"},
+        {"label": "Min primary flow", "value": f"{summary.min_primary_flow_frac:.2f} pu", "detail": "Minimum normalized primary flow"},
+    ]
+)
 
 st.markdown("---")
 st.plotly_chart(dashboard, use_container_width=True, config=PLOTLY_CONFIG)
@@ -328,7 +336,7 @@ with plot_tabs[2]:
             _save_trace(st.session_state, loaded_tab)
             st.success(f"Loaded {len(loaded_tab)} trace entries.")
             st.rerun()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             st.error(f"Could not load trace: {exc}")
 
 with plot_tabs[3]:
@@ -363,9 +371,17 @@ with plot_tabs[4]:
     param_labels = {p.name: f"{p.label} [{p.units}]" if p.units else p.label for p in all_params}
 
     qoi_candidates = [
-        c for c in ["fuel_temp_c", "secondary_temp_c", "power_frac",
-                    "primary_flow_frac", "secondary_flow_frac",
-                    "headspace_pressure_bar_g", "redox_index", "radiation_index"]
+        c
+        for c in [
+            "fuel_temp_c",
+            "secondary_temp_c",
+            "power_frac",
+            "primary_flow_frac",
+            "secondary_flow_frac",
+            "headspace_pressure_bar_g",
+            "redox_index",
+            "radiation_index",
+        ]
         if c in frame.columns
     ]
 
@@ -383,14 +399,16 @@ with plot_tabs[4]:
             index=0,
             format_func=lambda c: c.replace("_", " ").title(),
         )
-        n_samples_sa = int(sa_cols[2].number_input(
-            "LHS samples (N)",
-            min_value=max(len(selected_names) + 4, 10) if selected_names else 10,
-            max_value=300,
-            value=60,
-            step=10,
-            help="More samples → more accurate indices but longer compute time.",
-        ))
+        n_samples_sa = int(
+            sa_cols[2].number_input(
+                "LHS samples (N)",
+                min_value=max(len(selected_names) + 4, 10) if selected_names else 10,
+                max_value=300,
+                value=60,
+                step=10,
+                help="More samples → more accurate indices but longer compute time.",
+            )
+        )
 
         for p in all_params:
             if p.name in (selected_names or []):
@@ -408,7 +426,11 @@ with plot_tabs[4]:
                 sel_params = [p for p in all_params if p.name in selected_names]
                 _prog_bar_sim = st.progress(0, text="Running LHS samples…")
                 result = run_simulation_sensitivity(
-                    package, config, sel_params, qoi_col_sa, n_samples_sa,
+                    package,
+                    config,
+                    sel_params,
+                    qoi_col_sa,
+                    n_samples_sa,
                     progress_cb=lambda v: _prog_bar_sim.progress(v, text=f"Sample {int(v * n_samples_sa)}/{n_samples_sa}…"),
                 )
                 _prog_bar_sim.empty()
@@ -432,11 +454,13 @@ with plot_tabs[4]:
             st.success(f"Sensitivity computed with N={res_n} samples. QoI: **{res_qoi.replace('_', ' ').title()}**")
             st.plotly_chart(
                 plot_sensitivity_stack(res_df, res_params, "Simulation Lab — Sensitivity Budget", res_qoi.replace("_", " ").title()),
-                use_container_width=True, config=PLOTLY_CONFIG,
+                use_container_width=True,
+                config=PLOTLY_CONFIG,
             )
             st.plotly_chart(
                 plot_sensitivity_bar(res_df, res_params, "Simulation Lab", res_qoi.replace("_", " ").title()),
-                use_container_width=True, config=PLOTLY_CONFIG,
+                use_container_width=True,
+                config=PLOTLY_CONFIG,
             )
 
             with st.expander("Raw sensitivity indices (time series)"):

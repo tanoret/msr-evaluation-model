@@ -138,7 +138,7 @@ class ThermalConfig(StrictBaseModel):
         return value
 
     @model_validator(mode="after")
-    def _time_order(self) -> "ThermalConfig":
+    def _time_order(self) -> ThermalConfig:
         if self.event_time_s >= self.end_time_s:
             raise ValueError("event_time_s must be less than end_time_s.")
         return self
@@ -234,12 +234,48 @@ class StructureNodeSpec(StrictBaseModel):
     allowable_stress_mpa: float
 
 
+class HeatTransferSurface(StrictBaseModel):
+    """The physical surface a heat-transfer path acts across, and where its area came from.
+
+    This type exists because ``UA`` was previously set to ``0.030 * P_MW``. ``UA`` has units of
+    W/K and cannot be proportional to a power: the same reactor rated at twice the power would get
+    twice the conductance through an unchanged heat exchanger. Forcing every path to name an area,
+    a wall thickness and a wall conductivity means ``UA`` has to be assembled from a series
+    resistance network instead of asserted.
+
+    ``area_source`` is mandatory and free-text on purpose. An area taken from a component
+    dimension and an area back-calculated from a required duty are both legitimate, but they are
+    not the same claim, and a reader has to be able to tell which one they are looking at.
+    """
+
+    area_m2: float = Field(gt=0.0)
+    area_source: str = Field(min_length=1)
+    wall_thickness_m: float = Field(default=0.0, ge=0.0)
+    wall_conductivity_w_m_k: float = Field(default=0.0, ge=0.0)
+    hot_side_h_w_m2_k: float = Field(default=0.0, ge=0.0)
+    cold_side_h_w_m2_k: float = Field(default=0.0, ge=0.0)
+    correlation: str = ""
+
+    @property
+    def overall_u_w_m2_k(self) -> float:
+        """Overall coefficient from the series resistance network, or 0.0 when undetermined."""
+        resistance = 0.0
+        if self.hot_side_h_w_m2_k > 0.0:
+            resistance += 1.0 / self.hot_side_h_w_m2_k
+        if self.wall_conductivity_w_m_k > 0.0 and self.wall_thickness_m > 0.0:
+            resistance += self.wall_thickness_m / self.wall_conductivity_w_m_k
+        if self.cold_side_h_w_m2_k > 0.0:
+            resistance += 1.0 / self.cold_side_h_w_m2_k
+        return 0.0 if resistance <= 0.0 else 1.0 / resistance
+
+
 class HeatTransferPath(StrictBaseModel):
     path_id: str
     hot_side: str
     cold_side: str
     ua_mw_per_k: float
     note: str = ""
+    surface: HeatTransferSurface | None = None
 
 
 class Step4DesignBasis(StrictBaseModel):
@@ -325,10 +361,10 @@ class Step4ExecutionBundle:
             "summary": self.summary.model_dump(mode="json"),
             "warnings": list(self.warnings),
             "table_rows": {
-                "thermal_history": int(len(self.thermal_history)),
-                "regime_history": int(len(self.regime_history)),
-                "mechanics_history": int(len(self.mechanics_history)),
-                "energy_history": int(len(self.energy_history)),
-                "event_log": int(len(self.event_log)),
+                "thermal_history": len(self.thermal_history),
+                "regime_history": len(self.regime_history),
+                "mechanics_history": len(self.mechanics_history),
+                "energy_history": len(self.energy_history),
+                "event_log": len(self.event_log),
             },
         }

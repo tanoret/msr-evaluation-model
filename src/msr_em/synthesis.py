@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from hashlib import sha1
 
 from msr_scope_v1 import ScopeV1
@@ -20,7 +21,12 @@ from .models import (
     SystemSpec,
     TripSpec,
 )
+from .properties import celsius, salt, salt_for_family
 
+# Imported rather than restated so that the repair below targets exactly the systems the topology
+# validator searches for the primary loop. If the two lists drifted, synthesis would "repair" a loop
+# the validator does not look at.
+from .topology import PRIMARY_LOOP_SYSTEMS
 
 MSRR_ARCHETYPE_REFS = [
     "Evaluation_Model_Plan_v2 Step 2 requirements",
@@ -124,10 +130,34 @@ def _power_mw(scope: ScopeV1) -> float:
     return float(scope.design_variant.target_power_mwth)
 
 
+def _salt_cp_j_kg_k(salt_family: str, temp_c: float, salt_system: str | None = None) -> float:
+    """Salt specific heat in J/(kg K) at ``temp_c``, from the cited property package.
+
+    This function exists so that there is exactly one place in the repository that answers "what is
+    the specific heat of this salt". Before it, the same quantity appeared as 2.0 kJ/(kg K) here,
+    1.9 in ``step4_engine`` and 1.65 in ``step3_engine`` — three different answers to one question,
+    none of them carrying a source. All three now resolve through
+    :func:`msr_em.properties.salt`, so the number can only be changed by editing a YAML entry that
+    has a citation, a validity window and a sigma attached to it.
+
+    ``clamp_to_range`` is on because the synthesiser is asked for properties at scoping temperatures
+    that can sit below the liquid-salt fit windows (a chloride scope at 420 C, say). Holding the
+    correlation at its window edge and recording that substitution in the returned ``method`` is
+    preferable to extrapolating a linear density fit into a region where it returns nonsense.
+    """
+    state = salt(salt_for_family(salt_family, salt_system), celsius(temp_c), clamp_to_range=True)
+    return float(state.cp.value)
+
+
 def _cp_kj_per_kg_k(scope: ScopeV1) -> float:
-    if scope.design_variant.salt_family == "chloride":
-        return 1.15
-    return 2.0
+    """Salt specific heat in kJ/(kg K) at the scope's nominal fuel temperature.
+
+    Evaluated at the operating temperature rather than returned as a constant: FLiBe cp is nearly
+    flat with temperature but the chlorides are not, and a flow rate sized from a cp evaluated at the
+    wrong temperature is wrong by the same fraction.
+    """
+    dv = scope.design_variant
+    return _salt_cp_j_kg_k(dv.salt_family, _nominal_fuel_temp_c(scope), dv.salt_system) / 1000.0
 
 
 def _primary_delta_t_c(scope: ScopeV1) -> float:
@@ -205,15 +235,15 @@ def _create_pump_set(
                 tag=tag,
                 system_id=system_id,
                 kind=kind,
-                name=f"{name_prefix} {i+1}" if count > 1 else name_prefix,
-                description=f"Forced circulation pump providing primary flow through loop {i+1 if count > 1 else ''}.",
+                name=f"{name_prefix} {i + 1}" if count > 1 else name_prefix,
+                description=f"Forced circulation pump providing primary flow through loop {i + 1 if count > 1 else ''}.",
                 zone=zone,
                 fluid=fluid,
                 material=material,
                 design_temperature_c=design_temperature_c,
                 design_pressure_bar_g=design_pressure_bar_g,
                 nominal_flow_kg_s=nominal_flow_kg_s / count if nominal_flow_kg_s else None,
-                basis=_basis(status, f"Pump {i+1} of {count} in parallel configuration.", refs),
+                basis=_basis(status, f"Pump {i + 1} of {count} in parallel configuration.", refs),
             )
         )
     return pumps
@@ -243,14 +273,14 @@ def _create_heat_exchangers(
                 tag=tag,
                 system_id=system_id,
                 kind=kind,
-                name=f"{name_prefix} {i+1}" if count > 1 else name_prefix,
-                description=f"Shell-and-tube heat exchanger unit {i+1 if count > 1 else ''} for heat transfer between primary and secondary circuits.",
+                name=f"{name_prefix} {i + 1}" if count > 1 else name_prefix,
+                description=f"Shell-and-tube heat exchanger unit {i + 1 if count > 1 else ''} for heat transfer between primary and secondary circuits.",
                 zone=zone,
                 fluid=fluid,
                 material=material,
                 design_temperature_c=design_temperature_c,
                 design_pressure_bar_g=design_pressure_bar_g,
-                basis=_basis(status, f"Heat exchanger {i+1} of {count} in parallel heat removal.", refs),
+                basis=_basis(status, f"Heat exchanger {i + 1} of {count} in parallel heat removal.", refs),
             )
         )
     return exchangers
@@ -346,7 +376,11 @@ def _systems(scope: ScopeV1, source_based: bool) -> list[SystemSpec]:
             name="Salt Chemistry and Redox Control",
             category="process support",
             description="Sampling, impurity control, redox adjustment, and coupon management for compatibility and source-term control.",
-            basis=_basis(status, "Included because the Step 2 requirements explicitly call for materials, impurities, and critical measurements.", refs),
+            basis=_basis(
+                status,
+                "Included because the Step 2 requirements explicitly call for materials, impurities, and critical measurements.",
+                refs,
+            ),
         ),
         SystemSpec(
             system_id="offgas_covergas",
@@ -367,14 +401,18 @@ def _systems(scope: ScopeV1, source_based: bool) -> list[SystemSpec]:
             name="Electrical Power and UPS",
             category="balance of plant",
             description="Normal power, UPS-backed monitoring, grounding, penetrations, and safety-significant power segregation.",
-            basis=_basis(status, "Included because the FEED study identifies power, UPS, and penetration requirements as design drivers.", refs),
+            basis=_basis(
+                status, "Included because the FEED study identifies power, UPS, and penetration requirements as design drivers.", refs
+            ),
         ),
         SystemSpec(
             system_id="containment_auxiliary",
             name="Containment, Shielding, and Auxiliary Heat Removal",
             category="functional containment",
             description="Functional containment, shielding, auxiliary cooling, and monitored release boundaries.",
-            basis=_basis(status, "Included because PIRT and FEED basis emphasize functional containment and auxiliary heat rejection paths.", refs),
+            basis=_basis(
+                status, "Included because PIRT and FEED basis emphasize functional containment and auxiliary heat rejection paths.", refs
+            ),
         ),
     ]
     if dv.fuel_form == "circulating_liquid_fuel":
@@ -384,7 +422,9 @@ def _systems(scope: ScopeV1, source_based: bool) -> list[SystemSpec]:
                 name="Fuel Handling and Feed",
                 category="fuel cycle",
                 description="Fuel receipt, storage, transfer, batch or continuous makeup, and fuel addition interfaces.",
-                basis=_basis(status, "Selected because the chosen design has circulating liquid fuel and online or batch feed capability.", refs),
+                basis=_basis(
+                    status, "Selected because the chosen design has circulating liquid fuel and online or batch feed capability.", refs
+                ),
             )
         )
     if dv.drain_system != "none_applicable":
@@ -430,7 +470,7 @@ def _components(scope: ScopeV1) -> tuple[list[ComponentSpec], list[InterfaceSpec
     design_temp = _design_max_temp_c(scope, nominal_temp)
     primary_bar = _primary_design_pressure_bar_g(scope)
     secondary_bar = _secondary_design_pressure_bar_g(scope, primary_bar)
-    power = _power_mw(scope)
+    _power_mw(scope)
     primary_flow = _nominal_primary_flow(scope)
     secondary_flow = _nominal_secondary_flow(scope)
     secondary_hot = _secondary_hot_temp_c(scope, nominal_temp)
@@ -455,7 +495,9 @@ def _components(scope: ScopeV1) -> tuple[list[ComponentSpec], list[InterfaceSpec
             description=reactor_desc,
             zone="reactor cell",
             fluid=_salt_name(scope),
-            material="316H stainless steel" if source_based else ("Ni-based salt-compatible alloy" if dv.salt_family == "chloride" else "Hastelloy-N class alloy"),
+            material="316H stainless steel"
+            if source_based
+            else ("Ni-based salt-compatible alloy" if dv.salt_family == "chloride" else "Hastelloy-N class alloy"),
             design_temperature_c=design_temp,
             design_pressure_bar_g=primary_bar,
             nominal_flow_kg_s=primary_flow if dv.fuel_form == "circulating_liquid_fuel" else None,
@@ -539,7 +581,9 @@ def _components(scope: ScopeV1) -> tuple[list[ComponentSpec], list[InterfaceSpec
                 material="Fuel tubes / matrix with static salt inventory",
                 design_temperature_c=design_temp,
                 design_pressure_bar_g=primary_bar,
-                basis=_basis("generated_estimate", "Static-salt fuel modeled as sealed fuel assemblies with no circulating fissile inventory.", refs),
+                basis=_basis(
+                    "generated_estimate", "Static-salt fuel modeled as sealed fuel assemblies with no circulating fissile inventory.", refs
+                ),
             )
         )
 
@@ -555,7 +599,11 @@ def _components(scope: ScopeV1) -> tuple[list[ComponentSpec], list[InterfaceSpec
             material="Salt-compatible instrumentation and handling hardware",
             design_temperature_c=design_temp,
             design_pressure_bar_g=primary_bar,
-            basis=_basis(basis_status, "Included because the requirements explicitly call for salt composition, impurities, and redox measurements.", refs),
+            basis=_basis(
+                basis_status,
+                "Included because the requirements explicitly call for salt composition, impurities, and redox measurements.",
+                refs,
+            ),
         )
     )
 
@@ -587,7 +635,11 @@ def _components(scope: ScopeV1) -> tuple[list[ComponentSpec], list[InterfaceSpec
             material="Corrosion-resistant gas handling hardware",
             design_temperature_c=min(500.0, nominal_temp),
             design_pressure_bar_g=max(primary_bar, 2.0),
-            basis=_basis(basis_status, "Off-gas holdup and cleanup are included because source term and noble gas management are in the plan requirements.", refs),
+            basis=_basis(
+                basis_status,
+                "Off-gas holdup and cleanup are included because source term and noble gas management are in the plan requirements.",
+                refs,
+            ),
         )
     )
 
@@ -678,7 +730,9 @@ def _components(scope: ScopeV1) -> tuple[list[ComponentSpec], list[InterfaceSpec
                     fluid=_salt_name(scope),
                     material="Salt-compatible freeze section and cooling assembly",
                     design_temperature_c=minimum_temp,
-                    basis=_basis(basis_status, "Freeze-plug concept synthesized directly from the selected architecture and MSR precedent.", refs),
+                    basis=_basis(
+                        basis_status, "Freeze-plug concept synthesized directly from the selected architecture and MSR precedent.", refs
+                    ),
                 )
             )
     else:
@@ -700,7 +754,9 @@ def _components(scope: ScopeV1) -> tuple[list[ComponentSpec], list[InterfaceSpec
             design_pressure_bar_g=secondary_bar,
             nominal_flow_kg_s=secondary_flow,
             fail_safe_position="de-energized coastdown",
-            basis=_basis("generated_estimate", "Generated for any design with an external intermediate or secondary heat transport path.", refs),
+            basis=_basis(
+                "generated_estimate", "Generated for any design with an external intermediate or secondary heat transport path.", refs
+            ),
         )
     )
 
@@ -737,7 +793,9 @@ def _components(scope: ScopeV1) -> tuple[list[ComponentSpec], list[InterfaceSpec
             zone="auxiliary heat removal boundary",
             fluid="air / cooling service / process sink",
             design_temperature_c=max(sink_ref + 20.0, 80.0),
-            basis=_basis("generated_estimate", "Heat sink basis inferred from selected power-conversion and natural-circulation selections.", refs),
+            basis=_basis(
+                "generated_estimate", "Heat sink basis inferred from selected power-conversion and natural-circulation selections.", refs
+            ),
         )
     )
 
@@ -751,7 +809,11 @@ def _components(scope: ScopeV1) -> tuple[list[ComponentSpec], list[InterfaceSpec
             zone="auxiliary systems cell",
             fluid="air / secondary salt / service fluid",
             material="Functional containment and cooling hardware",
-            basis=_basis("generated_estimate", "Included because event sets require loss-of-flow / loss-of-heat-sink coping and drained-state coolability.", refs),
+            basis=_basis(
+                "generated_estimate",
+                "Included because event sets require loss-of-flow / loss-of-heat-sink coping and drained-state coolability.",
+                refs,
+            ),
         )
     )
 
@@ -777,7 +839,11 @@ def _components(scope: ScopeV1) -> tuple[list[ComponentSpec], list[InterfaceSpec
             name="Electrical distribution and UPS",
             description="Normal power, UPS-backed monitoring, safety-significant segregation, grounding, and penetration support.",
             zone="electrical room / control room boundary",
-            basis=_basis(source_based and "source_based" or "generated_estimate", "Included because power, UPS, and penetrations are Step 2 baseline requirements.", refs),
+            basis=_basis(
+                (source_based and "source_based") or "generated_estimate",
+                "Included because power, UPS, and penetrations are Step 2 baseline requirements.",
+                refs,
+            ),
         )
     )
 
@@ -917,330 +983,356 @@ def _expanded_systems(scope: ScopeV1, source_based: bool, detail_level: str) -> 
     systems: list[SystemSpec] = []
 
     # Always include reactor subsystems
-    systems.extend([
-        SystemSpec(
-            system_id="reactor_core",
-            name="Reactor Core System",
-            category="nuclear island",
-            description="Reactor vessel, core internals, reflector assembly, core support structure, thermal shield, neutron shield, biological shield.",
-            basis=_basis(status, "Core system hardware required for reactivity control and heat generation.", refs),
-        ),
-        SystemSpec(
-            system_id="moderator_reflector",
-            name="Moderator and Reflector System",
-            category="nuclear island",
-            description="Graphite moderator blocks, reflector sections, moderator support structures, graphite cooling assemblies.",
-            basis=_basis(status, "Moderator and reflector components for thermal spectrum operation.", refs),
-        ) if dv.neutron_spectrum == "thermal" else None,
-        SystemSpec(
-            system_id="reactivity_control",
-            name="Reactivity Control System",
-            category="nuclear island",
-            description="Control rod assemblies, control rod drives, shim rods, regulating rods, safety rods, rod position indicators, scram mechanisms.",
-            basis=_basis(status, "Reactivity control hardware for startup, shutdown margin, and maneuvering.", refs),
-        ),
-        SystemSpec(
-            system_id="reactor_auxiliary",
-            name="Reactor Auxiliary Systems",
-            category="nuclear island",
-            description="Core access equipment, vessel head cooling, reactor cavity cooling, biological shield cooling.",
-            basis=_basis(status, "Auxiliary systems supporting reactor operations and maintenance.", refs),
-        ),
-    ])
+    systems.extend(
+        [
+            SystemSpec(
+                system_id="reactor_core",
+                name="Reactor Core System",
+                category="nuclear island",
+                description="Reactor vessel, core internals, reflector assembly, core support structure, thermal shield, neutron shield, biological shield.",
+                basis=_basis(status, "Core system hardware required for reactivity control and heat generation.", refs),
+            ),
+            SystemSpec(
+                system_id="moderator_reflector",
+                name="Moderator and Reflector System",
+                category="nuclear island",
+                description="Graphite moderator blocks, reflector sections, moderator support structures, graphite cooling assemblies.",
+                basis=_basis(status, "Moderator and reflector components for thermal spectrum operation.", refs),
+            )
+            if dv.neutron_spectrum == "thermal"
+            else None,
+            SystemSpec(
+                system_id="reactivity_control",
+                name="Reactivity Control System",
+                category="nuclear island",
+                description="Control rod assemblies, control rod drives, shim rods, regulating rods, safety rods, rod position indicators, scram mechanisms.",
+                basis=_basis(status, "Reactivity control hardware for startup, shutdown margin, and maneuvering.", refs),
+            ),
+            SystemSpec(
+                system_id="reactor_auxiliary",
+                name="Reactor Auxiliary Systems",
+                category="nuclear island",
+                description="Core access equipment, vessel head cooling, reactor cavity cooling, biological shield cooling.",
+                basis=_basis(status, "Auxiliary systems supporting reactor operations and maintenance.", refs),
+            ),
+        ]
+    )
     systems = [s for s in systems if s is not None]
 
     # Add primary heat transport subsystems
-    systems.extend([
-        SystemSpec(
-            system_id="primary_circulation",
-            name="Primary Circulation System",
-            category="process",
-            description="Primary pumps, hot leg piping, cold leg piping, primary expansion tank, primary drain valves, flow measurement stations.",
-            basis=_basis(status, "Primary circulation hardware for fuel/coolant transport.", refs),
-        ),
-        SystemSpec(
-            system_id="primary_heat_exchangers",
-            name="Primary Heat Exchangers",
-            category="process",
-            description="Shell-and-tube heat exchangers, tube bundles, tube sheets, expansion joints, thermal baffles.",
-            basis=_basis(status, "Primary-to-secondary heat transfer equipment.", refs),
-        ),
-        SystemSpec(
-            system_id="primary_heating",
-            name="Primary Salt Heating System",
-            category="process support",
-            description="Vessel heaters, piping trace heaters, heat exchanger heaters, freeze valve heaters.",
-            basis=_basis(status, "Heating system to maintain salt above freezing point.", refs),
-        ),
-        SystemSpec(
-            system_id="primary_pressure_control",
-            name="Primary Pressure Control",
-            category="process support",
-            description="Pressurizer, pressure relief valves, rupture disks, pressure transmitters.",
-            basis=_basis(status, "Pressure control and relief for primary circuit.", refs),
-        ),
-        SystemSpec(
-            system_id="primary_piping_valves",
-            name="Primary Piping and Valves",
-            category="process",
-            description="Isolation valves, check valves, freeze valves, pipe supports, expansion joints, bellows.",
-            basis=_basis(status, "Primary circuit piping and valve infrastructure.", refs),
-        ),
-    ])
+    systems.extend(
+        [
+            SystemSpec(
+                system_id="primary_circulation",
+                name="Primary Circulation System",
+                category="process",
+                description="Primary pumps, hot leg piping, cold leg piping, primary expansion tank, primary drain valves, flow measurement stations.",
+                basis=_basis(status, "Primary circulation hardware for fuel/coolant transport.", refs),
+            ),
+            SystemSpec(
+                system_id="primary_heat_exchangers",
+                name="Primary Heat Exchangers",
+                category="process",
+                description="Shell-and-tube heat exchangers, tube bundles, tube sheets, expansion joints, thermal baffles.",
+                basis=_basis(status, "Primary-to-secondary heat transfer equipment.", refs),
+            ),
+            SystemSpec(
+                system_id="primary_heating",
+                name="Primary Salt Heating System",
+                category="process support",
+                description="Vessel heaters, piping trace heaters, heat exchanger heaters, freeze valve heaters.",
+                basis=_basis(status, "Heating system to maintain salt above freezing point.", refs),
+            ),
+            SystemSpec(
+                system_id="primary_pressure_control",
+                name="Primary Pressure Control",
+                category="process support",
+                description="Pressurizer, pressure relief valves, rupture disks, pressure transmitters.",
+                basis=_basis(status, "Pressure control and relief for primary circuit.", refs),
+            ),
+            SystemSpec(
+                system_id="primary_piping_valves",
+                name="Primary Piping and Valves",
+                category="process",
+                description="Isolation valves, check valves, freeze valves, pipe supports, expansion joints, bellows.",
+                basis=_basis(status, "Primary circuit piping and valve infrastructure.", refs),
+            ),
+        ]
+    )
 
     # Add secondary/intermediate systems if present
     if dv.intermediate_loop == "present":
-        systems.extend([
-            SystemSpec(
-                system_id="secondary_circulation",
-                name="Secondary Circulation System",
-                category="balance of plant",
-                description="Secondary pumps, secondary piping, secondary expansion tank, secondary drain system.",
-                basis=_basis(status, "Secondary/intermediate circulation for non-radioactive heat transport.", refs),
-            ),
-            SystemSpec(
-                system_id="intermediate_hx",
-                name="Intermediate Heat Exchangers",
-                category="balance of plant",
-                description="Intermediate heat exchanger units, air blast coolers, emergency cooling loops.",
-                basis=_basis(status, "Intermediate heat exchange to power conversion interface.", refs),
-            ),
-            SystemSpec(
-                system_id="secondary_heating_pressure",
-                name="Secondary Heating and Pressure Control",
-                category="balance of plant",
-                description="Secondary heaters, secondary pressurizer, secondary relief system.",
-                basis=_basis(status, "Secondary circuit heating and pressure control.", refs),
-            ),
-        ])
+        systems.extend(
+            [
+                SystemSpec(
+                    system_id="secondary_circulation",
+                    name="Secondary Circulation System",
+                    category="balance of plant",
+                    description="Secondary pumps, secondary piping, secondary expansion tank, secondary drain system.",
+                    basis=_basis(status, "Secondary/intermediate circulation for non-radioactive heat transport.", refs),
+                ),
+                SystemSpec(
+                    system_id="intermediate_hx",
+                    name="Intermediate Heat Exchangers",
+                    category="balance of plant",
+                    description="Intermediate heat exchanger units, air blast coolers, emergency cooling loops.",
+                    basis=_basis(status, "Intermediate heat exchange to power conversion interface.", refs),
+                ),
+                SystemSpec(
+                    system_id="secondary_heating_pressure",
+                    name="Secondary Heating and Pressure Control",
+                    category="balance of plant",
+                    description="Secondary heaters, secondary pressurizer, secondary relief system.",
+                    basis=_basis(status, "Secondary circuit heating and pressure control.", refs),
+                ),
+            ]
+        )
 
     # Add fuel handling subsystems if circulating liquid fuel
     if dv.fuel_form == "circulating_liquid_fuel":
-        systems.extend([
-            SystemSpec(
-                system_id="fuel_storage",
-                name="Fuel Receipt and Storage",
-                category="fuel cycle",
-                description="Fuel receipt station, fuel storage tanks, fuel transfer pumps, fuel preheating system.",
-                basis=_basis(status, "Fuel receipt, storage, and preparation infrastructure.", refs),
-            ),
-            SystemSpec(
-                system_id="fuel_addition",
-                name="Fuel Addition System",
-                category="fuel cycle",
-                description="Batch addition tank, metering pumps, addition line heaters, addition line valves.",
-                basis=_basis(status, "Fuel makeup and addition system for online or batch feed.", refs),
-            ),
-            SystemSpec(
-                system_id="fuel_processing",
-                name="Online Processing System",
-                category="fuel cycle",
-                description="Processing loop, fluorination equipment, reduction equipment, distillation columns.",
-                basis=_basis(status, "Online fuel processing for fission product removal.", refs),
-            ) if dv.online_processing != "none" else None,
-            SystemSpec(
-                system_id="waste_salt",
-                name="Waste Salt Handling",
-                category="fuel cycle",
-                description="Waste salt tanks, waste transfer system, waste solidification.",
-                basis=_basis(status, "Waste salt handling and disposal infrastructure.", refs),
-            ),
-        ])
+        systems.extend(
+            [
+                SystemSpec(
+                    system_id="fuel_storage",
+                    name="Fuel Receipt and Storage",
+                    category="fuel cycle",
+                    description="Fuel receipt station, fuel storage tanks, fuel transfer pumps, fuel preheating system.",
+                    basis=_basis(status, "Fuel receipt, storage, and preparation infrastructure.", refs),
+                ),
+                SystemSpec(
+                    system_id="fuel_addition",
+                    name="Fuel Addition System",
+                    category="fuel cycle",
+                    description="Batch addition tank, metering pumps, addition line heaters, addition line valves.",
+                    basis=_basis(status, "Fuel makeup and addition system for online or batch feed.", refs),
+                ),
+                SystemSpec(
+                    system_id="fuel_processing",
+                    name="Online Processing System",
+                    category="fuel cycle",
+                    description="Processing loop, fluorination equipment, reduction equipment, distillation columns.",
+                    basis=_basis(status, "Online fuel processing for fission product removal.", refs),
+                )
+                if dv.online_processing != "none"
+                else None,
+                SystemSpec(
+                    system_id="waste_salt",
+                    name="Waste Salt Handling",
+                    category="fuel cycle",
+                    description="Waste salt tanks, waste transfer system, waste solidification.",
+                    basis=_basis(status, "Waste salt handling and disposal infrastructure.", refs),
+                ),
+            ]
+        )
         systems = [s for s in systems if s is not None]
 
     # Add chemistry and redox subsystems
-    systems.extend([
-        SystemSpec(
-            system_id="salt_sampling",
-            name="Salt Sampling System",
-            category="process support",
-            description="Sampling stations, sample capsules, sample transfer system, shielded sample cave.",
-            basis=_basis(status, "Salt sampling infrastructure for chemistry monitoring.", refs),
-        ),
-        SystemSpec(
-            system_id="redox_control",
-            name="Redox Control System",
-            category="process support",
-            description="Redox measurement cells, beryllium addition system, hydrogen injection system, redox control skid.",
-            basis=_basis(status, "Redox control for corrosion management.", refs),
-        ),
-        SystemSpec(
-            system_id="corrosion_monitoring",
-            name="Corrosion Monitoring",
-            category="process support",
-            description="Corrosion coupon stations, electrochemical probes, tellurium monitors.",
-            basis=_basis(status, "Corrosion monitoring and materials surveillance.", refs),
-        ),
-    ])
+    systems.extend(
+        [
+            SystemSpec(
+                system_id="salt_sampling",
+                name="Salt Sampling System",
+                category="process support",
+                description="Sampling stations, sample capsules, sample transfer system, shielded sample cave.",
+                basis=_basis(status, "Salt sampling infrastructure for chemistry monitoring.", refs),
+            ),
+            SystemSpec(
+                system_id="redox_control",
+                name="Redox Control System",
+                category="process support",
+                description="Redox measurement cells, beryllium addition system, hydrogen injection system, redox control skid.",
+                basis=_basis(status, "Redox control for corrosion management.", refs),
+            ),
+            SystemSpec(
+                system_id="corrosion_monitoring",
+                name="Corrosion Monitoring",
+                category="process support",
+                description="Corrosion coupon stations, electrochemical probes, tellurium monitors.",
+                basis=_basis(status, "Corrosion monitoring and materials surveillance.", refs),
+            ),
+        ]
+    )
 
     # Add off-gas and cover gas subsystems
-    systems.extend([
-        SystemSpec(
-            system_id="cover_gas_supply",
-            name="Cover Gas Supply System",
-            category="radiological control",
-            description="Helium supply tanks, pressure regulators, purification beds, moisture traps.",
-            basis=_basis(status, "Cover gas supply and purification infrastructure.", refs),
-        ),
-        SystemSpec(
-            system_id="offgas_collection",
-            name="Off-Gas Collection System",
-            category="radiological control",
-            description="Off-gas header, separation tanks, gas compressors.",
-            basis=_basis(status, "Off-gas collection from reactor headspace.", refs),
-        ),
-        SystemSpec(
-            system_id="offgas_treatment",
-            name="Off-Gas Treatment System",
-            category="radiological control",
-            description="Holdup tanks for decay time, particulate filters, charcoal delay beds, chemical traps, xenon recovery system.",
-            basis=_basis(status, "Off-gas treatment and holdup for decay.", refs),
-        ),
-        SystemSpec(
-            system_id="offgas_disposal",
-            name="Off-Gas Monitoring and Disposal",
-            category="radiological control",
-            description="Radiation monitors, stack discharge system, stack filters, stack monitoring.",
-            basis=_basis(status, "Off-gas monitoring and controlled release.", refs),
-        ),
-    ])
+    systems.extend(
+        [
+            SystemSpec(
+                system_id="cover_gas_supply",
+                name="Cover Gas Supply System",
+                category="radiological control",
+                description="Helium supply tanks, pressure regulators, purification beds, moisture traps.",
+                basis=_basis(status, "Cover gas supply and purification infrastructure.", refs),
+            ),
+            SystemSpec(
+                system_id="offgas_collection",
+                name="Off-Gas Collection System",
+                category="radiological control",
+                description="Off-gas header, separation tanks, gas compressors.",
+                basis=_basis(status, "Off-gas collection from reactor headspace.", refs),
+            ),
+            SystemSpec(
+                system_id="offgas_treatment",
+                name="Off-Gas Treatment System",
+                category="radiological control",
+                description="Holdup tanks for decay time, particulate filters, charcoal delay beds, chemical traps, xenon recovery system.",
+                basis=_basis(status, "Off-gas treatment and holdup for decay.", refs),
+            ),
+            SystemSpec(
+                system_id="offgas_disposal",
+                name="Off-Gas Monitoring and Disposal",
+                category="radiological control",
+                description="Radiation monitors, stack discharge system, stack filters, stack monitoring.",
+                basis=_basis(status, "Off-gas monitoring and controlled release.", refs),
+            ),
+        ]
+    )
 
     # Add shutdown/drain subsystems if drain system present
     if dv.drain_system != "none_applicable":
-        systems.extend([
-            SystemSpec(
-                system_id="freeze_plug_system",
-                name="Freeze Plug System",
-                category="passive safety",
-                description="Freeze plug assemblies, freeze plug cooling, freeze plug heating, freeze plug monitoring.",
-                basis=_basis(status, "Freeze plug passive shutdown initiation system.", refs),
-            ) if dv.drain_system == "freeze_plug_and_drain_tank" else None,
-            SystemSpec(
-                system_id="drain_tanks",
-                name="Drain Tank System",
-                category="passive safety",
-                description="Primary drain tank, flush salt tank, drain tank cooling, drain tank heating, drain tank instrumentation.",
-                basis=_basis(status, "Drain tank infrastructure for passive shutdown inventory.", refs),
-            ),
-            SystemSpec(
-                system_id="drain_transfer",
-                name="Drain Transfer System",
-                category="passive safety",
-                description="Drain transfer lines, drain isolation valves, vent system.",
-                basis=_basis(status, "Drain transfer piping and isolation.", refs),
-            ),
-        ])
+        systems.extend(
+            [
+                SystemSpec(
+                    system_id="freeze_plug_system",
+                    name="Freeze Plug System",
+                    category="passive safety",
+                    description="Freeze plug assemblies, freeze plug cooling, freeze plug heating, freeze plug monitoring.",
+                    basis=_basis(status, "Freeze plug passive shutdown initiation system.", refs),
+                )
+                if dv.drain_system == "freeze_plug_and_drain_tank"
+                else None,
+                SystemSpec(
+                    system_id="drain_tanks",
+                    name="Drain Tank System",
+                    category="passive safety",
+                    description="Primary drain tank, flush salt tank, drain tank cooling, drain tank heating, drain tank instrumentation.",
+                    basis=_basis(status, "Drain tank infrastructure for passive shutdown inventory.", refs),
+                ),
+                SystemSpec(
+                    system_id="drain_transfer",
+                    name="Drain Transfer System",
+                    category="passive safety",
+                    description="Drain transfer lines, drain isolation valves, vent system.",
+                    basis=_basis(status, "Drain transfer piping and isolation.", refs),
+                ),
+            ]
+        )
         systems = [s for s in systems if s is not None]
 
     # Add instrumentation and control subsystems
-    systems.extend([
-        SystemSpec(
-            system_id="nuclear_instrumentation",
-            name="Nuclear Instrumentation",
-            category="controls",
-            description="Source range detectors, intermediate range detectors, power range detectors, neutron flux computers.",
-            basis=_basis(status, "Nuclear instrumentation for power monitoring and control.", refs),
-        ),
-        SystemSpec(
-            system_id="process_instrumentation",
-            name="Process Instrumentation",
-            category="controls",
-            description="Temperature transmitters, flow transmitters, pressure transmitters, level transmitters at process locations.",
-            basis=_basis(status, "Process instrumentation for monitoring and control.", refs),
-        ),
-        SystemSpec(
-            system_id="control_system",
-            name="Control System",
-            category="controls",
-            description="Main control board, auxiliary control board, control computers, data acquisition system, safety parameter display.",
-            basis=_basis(status, "Control room and control system infrastructure.", refs),
-        ),
-        SystemSpec(
-            system_id="protection_system",
-            name="Protection System",
-            category="controls",
-            description="Reactor protection system, engineered safety features actuation, trip logic channels.",
-            basis=_basis(status, "Protection system for automatic safety actions.", refs),
-        ),
-        SystemSpec(
-            system_id="radiation_monitoring",
-            name="Radiation Monitoring",
-            category="radiological control",
-            description="Area monitors, airborne monitors, liquid monitors, stack monitors, personnel monitors.",
-            basis=_basis(status, "Radiation monitoring for plant safety and environmental protection.", refs),
-        ),
-    ])
+    systems.extend(
+        [
+            SystemSpec(
+                system_id="nuclear_instrumentation",
+                name="Nuclear Instrumentation",
+                category="controls",
+                description="Source range detectors, intermediate range detectors, power range detectors, neutron flux computers.",
+                basis=_basis(status, "Nuclear instrumentation for power monitoring and control.", refs),
+            ),
+            SystemSpec(
+                system_id="process_instrumentation",
+                name="Process Instrumentation",
+                category="controls",
+                description="Temperature transmitters, flow transmitters, pressure transmitters, level transmitters at process locations.",
+                basis=_basis(status, "Process instrumentation for monitoring and control.", refs),
+            ),
+            SystemSpec(
+                system_id="control_system",
+                name="Control System",
+                category="controls",
+                description="Main control board, auxiliary control board, control computers, data acquisition system, safety parameter display.",
+                basis=_basis(status, "Control room and control system infrastructure.", refs),
+            ),
+            SystemSpec(
+                system_id="protection_system",
+                name="Protection System",
+                category="controls",
+                description="Reactor protection system, engineered safety features actuation, trip logic channels.",
+                basis=_basis(status, "Protection system for automatic safety actions.", refs),
+            ),
+            SystemSpec(
+                system_id="radiation_monitoring",
+                name="Radiation Monitoring",
+                category="radiological control",
+                description="Area monitors, airborne monitors, liquid monitors, stack monitors, personnel monitors.",
+                basis=_basis(status, "Radiation monitoring for plant safety and environmental protection.", refs),
+            ),
+        ]
+    )
 
     # Add electrical power subsystems
-    systems.extend([
-        SystemSpec(
-            system_id="normal_power",
-            name="Normal Power Distribution",
-            category="balance of plant",
-            description="Main transformers, switchgear, motor control centers, distribution panels.",
-            basis=_basis(status, "Normal power distribution infrastructure.", refs),
-        ),
-        SystemSpec(
-            system_id="emergency_power",
-            name="Emergency Power",
-            category="balance of plant",
-            description="Diesel generators, battery banks, inverters, emergency switchgear.",
-            basis=_basis(status, "Emergency power for safety systems.", refs),
-        ),
-        SystemSpec(
-            system_id="ups_system",
-            name="Uninterruptible Power Supply",
-            category="balance of plant",
-            description="UPS units, UPS distribution, critical instrument power.",
-            basis=_basis(status, "UPS for critical instrumentation and control.", refs),
-        ),
-        SystemSpec(
-            system_id="grounding_lightning",
-            name="Grounding and Lightning Protection",
-            category="balance of plant",
-            description="Grounding grid, lightning rods, surge protection.",
-            basis=_basis(status, "Grounding and lightning protection infrastructure.", refs),
-        ),
-    ])
+    systems.extend(
+        [
+            SystemSpec(
+                system_id="normal_power",
+                name="Normal Power Distribution",
+                category="balance of plant",
+                description="Main transformers, switchgear, motor control centers, distribution panels.",
+                basis=_basis(status, "Normal power distribution infrastructure.", refs),
+            ),
+            SystemSpec(
+                system_id="emergency_power",
+                name="Emergency Power",
+                category="balance of plant",
+                description="Diesel generators, battery banks, inverters, emergency switchgear.",
+                basis=_basis(status, "Emergency power for safety systems.", refs),
+            ),
+            SystemSpec(
+                system_id="ups_system",
+                name="Uninterruptible Power Supply",
+                category="balance of plant",
+                description="UPS units, UPS distribution, critical instrument power.",
+                basis=_basis(status, "UPS for critical instrumentation and control.", refs),
+            ),
+            SystemSpec(
+                system_id="grounding_lightning",
+                name="Grounding and Lightning Protection",
+                category="balance of plant",
+                description="Grounding grid, lightning rods, surge protection.",
+                basis=_basis(status, "Grounding and lightning protection infrastructure.", refs),
+            ),
+        ]
+    )
 
     # Add containment and auxiliary subsystems
-    systems.extend([
-        SystemSpec(
-            system_id="containment_structure",
-            name="Containment Structure",
-            category="functional containment",
-            description="Containment vessel, containment isolation valves, personnel airlocks, equipment hatch, containment penetrations.",
-            basis=_basis(status, "Functional containment boundary and penetrations.", refs),
-        ),
-        SystemSpec(
-            system_id="containment_ventilation",
-            name="Containment Ventilation",
-            category="functional containment",
-            description="Ventilation fans, HEPA filters, charcoal filters, ductwork, dampers.",
-            basis=_basis(status, "Containment ventilation and filtration.", refs),
-        ),
-        SystemSpec(
-            system_id="auxiliary_heat_removal",
-            name="Auxiliary Heat Removal",
-            category="functional containment",
-            description="Auxiliary cooling loops, air blast coolers, natural circulation dampers.",
-            basis=_basis(status, "Auxiliary heat removal for decay heat management.", refs),
-        ),
-        SystemSpec(
-            system_id="shield_cooling",
-            name="Shield Cooling System",
-            category="functional containment",
-            description="Shield cooling pumps, shield cooling heat exchangers, shield cooling piping.",
-            basis=_basis(status, "Shield cooling for biological protection.", refs),
-        ),
-        SystemSpec(
-            system_id="cell_hvac",
-            name="Cell Heating and Cooling",
-            category="functional containment",
-            description="Cell coolers, cell heaters, cell ventilation, cell pressure control.",
-            basis=_basis(status, "Cell HVAC for equipment environmental control.", refs),
-        ),
-    ])
+    systems.extend(
+        [
+            SystemSpec(
+                system_id="containment_structure",
+                name="Containment Structure",
+                category="functional containment",
+                description="Containment vessel, containment isolation valves, personnel airlocks, equipment hatch, containment penetrations.",
+                basis=_basis(status, "Functional containment boundary and penetrations.", refs),
+            ),
+            SystemSpec(
+                system_id="containment_ventilation",
+                name="Containment Ventilation",
+                category="functional containment",
+                description="Ventilation fans, HEPA filters, charcoal filters, ductwork, dampers.",
+                basis=_basis(status, "Containment ventilation and filtration.", refs),
+            ),
+            SystemSpec(
+                system_id="auxiliary_heat_removal",
+                name="Auxiliary Heat Removal",
+                category="functional containment",
+                description="Auxiliary cooling loops, air blast coolers, natural circulation dampers.",
+                basis=_basis(status, "Auxiliary heat removal for decay heat management.", refs),
+            ),
+            SystemSpec(
+                system_id="shield_cooling",
+                name="Shield Cooling System",
+                category="functional containment",
+                description="Shield cooling pumps, shield cooling heat exchangers, shield cooling piping.",
+                basis=_basis(status, "Shield cooling for biological protection.", refs),
+            ),
+            SystemSpec(
+                system_id="cell_hvac",
+                name="Cell Heating and Cooling",
+                category="functional containment",
+                description="Cell coolers, cell heaters, cell ventilation, cell pressure control.",
+                basis=_basis(status, "Cell HVAC for equipment environmental control.", refs),
+            ),
+        ]
+    )
 
     # Add power conversion system if defined
     if dv.power_conversion != "not_yet_defined":
@@ -1256,43 +1348,45 @@ def _expanded_systems(scope: ScopeV1, source_based: bool, detail_level: str) -> 
 
     # Add balance of plant systems for comprehensive detail level
     if detail_level == "comprehensive":
-        systems.extend([
-            SystemSpec(
-                system_id="service_water",
-                name="Service Water System",
-                category="balance of plant",
-                description="Service water pumps, heat exchangers, cooling towers, distribution piping.",
-                basis=_basis(status, "Service water for plant cooling loads.", refs),
-            ),
-            SystemSpec(
-                system_id="instrument_air",
-                name="Instrument Air System",
-                category="balance of plant",
-                description="Air compressors, air dryers, receivers, distribution piping.",
-                basis=_basis(status, "Instrument air for pneumatic controls and actuation.", refs),
-            ),
-            SystemSpec(
-                system_id="fire_protection",
-                name="Fire Protection System",
-                category="balance of plant",
-                description="Fire pumps, sprinkler systems, fire detection, fire suppression.",
-                basis=_basis(status, "Fire protection infrastructure.", refs),
-            ),
-            SystemSpec(
-                system_id="radioactive_waste",
-                name="Radioactive Waste System",
-                category="radiological control",
-                description="Liquid waste tanks, solid waste handling, waste packaging, waste storage.",
-                basis=_basis(status, "Radioactive waste handling and storage.", refs),
-            ),
-            SystemSpec(
-                system_id="control_facilities",
-                name="Plant Control Room and Facilities",
-                category="balance of plant",
-                description="Control room, auxiliary control room, technical support center, emergency operations facility.",
-                basis=_basis(status, "Control room and operational facilities.", refs),
-            ),
-        ])
+        systems.extend(
+            [
+                SystemSpec(
+                    system_id="service_water",
+                    name="Service Water System",
+                    category="balance of plant",
+                    description="Service water pumps, heat exchangers, cooling towers, distribution piping.",
+                    basis=_basis(status, "Service water for plant cooling loads.", refs),
+                ),
+                SystemSpec(
+                    system_id="instrument_air",
+                    name="Instrument Air System",
+                    category="balance of plant",
+                    description="Air compressors, air dryers, receivers, distribution piping.",
+                    basis=_basis(status, "Instrument air for pneumatic controls and actuation.", refs),
+                ),
+                SystemSpec(
+                    system_id="fire_protection",
+                    name="Fire Protection System",
+                    category="balance of plant",
+                    description="Fire pumps, sprinkler systems, fire detection, fire suppression.",
+                    basis=_basis(status, "Fire protection infrastructure.", refs),
+                ),
+                SystemSpec(
+                    system_id="radioactive_waste",
+                    name="Radioactive Waste System",
+                    category="radiological control",
+                    description="Liquid waste tanks, solid waste handling, waste packaging, waste storage.",
+                    basis=_basis(status, "Radioactive waste handling and storage.", refs),
+                ),
+                SystemSpec(
+                    system_id="control_facilities",
+                    name="Plant Control Room and Facilities",
+                    category="balance of plant",
+                    description="Control room, auxiliary control room, technical support center, emergency operations facility.",
+                    basis=_basis(status, "Control room and operational facilities.", refs),
+                ),
+            ]
+        )
 
     return systems
 
@@ -1349,7 +1443,9 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
             description=reactor_desc,
             zone="reactor cell",
             fluid=_salt_name(scope),
-            material="316H stainless steel" if source_based else ("Ni-based salt-compatible alloy" if dv.salt_family == "chloride" else "Hastelloy-N class alloy"),
+            material="316H stainless steel"
+            if source_based
+            else ("Ni-based salt-compatible alloy" if dv.salt_family == "chloride" else "Hastelloy-N class alloy"),
             design_temperature_c=design_temp,
             design_pressure_bar_g=primary_bar,
             nominal_flow_kg_s=primary_flow if dv.fuel_form == "circulating_liquid_fuel" else None,
@@ -1584,13 +1680,13 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
                 tag=f"CR-{120 + i}",
                 system_id="reactivity_control",
                 kind="control_rod",
-                name=f"Control rod assembly {i+1}",
-                description=f"Absorber rod assembly {i+1} for reactivity control and shutdown.",
+                name=f"Control rod assembly {i + 1}",
+                description=f"Absorber rod assembly {i + 1} for reactivity control and shutdown.",
                 zone="reactor head / control room interface",
                 material="Boron carbide or gadolinium-bearing absorber",
                 design_temperature_c=design_temp + 50.0,
                 fail_safe_position="insert on de-energize",
-                basis=_basis(basis_status, f"Control rod {i+1} provides reactivity control authority.", refs),
+                basis=_basis(basis_status, f"Control rod {i + 1} provides reactivity control authority.", refs),
             )
         )
 
@@ -1601,12 +1697,12 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
                 tag=f"CR-{123 + i}",
                 system_id="reactivity_control",
                 kind="control_rod_drive",
-                name=f"Control rod drive mechanism {i+1}",
-                description=f"Electromechanical drive for control rod {i+1} with position indication.",
+                name=f"Control rod drive mechanism {i + 1}",
+                description=f"Electromechanical drive for control rod {i + 1} with position indication.",
                 zone="reactor head / control room interface",
                 material="High-temperature drive mechanism",
                 fail_safe_position="release on de-energize",
-                basis=_basis(basis_status, f"Rod drive {i+1} provides precise position control.", refs),
+                basis=_basis(basis_status, f"Rod drive {i + 1} provides precise position control.", refs),
             )
         )
 
@@ -1812,7 +1908,7 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
     )
 
     # P-211/213-212/214: Flow measurement stations (2 locations)
-    last_primary_circ = next_tag + 6
+    next_tag + 6
     components.extend(
         _create_instrumentation_set(
             base_tag=f"P-{next_tag + 6}",
@@ -1828,11 +1924,13 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
     )
 
     # Update assumptions
-    assumptions.extend([
-        f"Primary circulation system synthesized with {num_pumps} pumps in parallel configuration.",
-        "Primary loop piping sized for nominal flow with adequate margin for thermal expansion.",
-        "Flow measurement provided at hot and cold leg locations for process control and protection.",
-    ])
+    assumptions.extend(
+        [
+            f"Primary circulation system synthesized with {num_pumps} pumps in parallel configuration.",
+            "Primary loop piping sized for nominal flow with adequate margin for thermal expansion.",
+            "Flow measurement provided at hot and cold leg locations for process control and protection.",
+        ]
+    )
 
     # ========================================================================
     # Add interfaces for primary circulation
@@ -2063,32 +2161,34 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
             )
         )
 
-        interfaces.extend([
-            InterfaceSpec(
-                tag="L-600",
-                source_tag="E-220",
-                target_tag="P-600",
-                medium="secondary salt",
-                role="secondary hot leg",
-                nominal_temperature_c=secondary_hot,
-                nominal_pressure_bar_g=secondary_bar,
-                nominal_flow_kg_s=secondary_flow,
-                radioactivity_class="non-radioactive",
-                basis=_basis(basis_status, "Secondary hot leg from primary HX to intermediate HX.", refs),
-            ),
-            InterfaceSpec(
-                tag="L-601",
-                source_tag="IHX-320",
-                target_tag="E-220",
-                medium="secondary salt",
-                role="secondary cold leg",
-                nominal_temperature_c=secondary_hot - 100.0,
-                nominal_pressure_bar_g=secondary_bar,
-                nominal_flow_kg_s=secondary_flow,
-                radioactivity_class="non-radioactive",
-                basis=_basis(basis_status, "Secondary cold leg return to primary HX.", refs),
-            ),
-        ])
+        interfaces.extend(
+            [
+                InterfaceSpec(
+                    tag="L-600",
+                    source_tag="E-220",
+                    target_tag="P-600",
+                    medium="secondary salt",
+                    role="secondary hot leg",
+                    nominal_temperature_c=secondary_hot,
+                    nominal_pressure_bar_g=secondary_bar,
+                    nominal_flow_kg_s=secondary_flow,
+                    radioactivity_class="non-radioactive",
+                    basis=_basis(basis_status, "Secondary hot leg from primary HX to intermediate HX.", refs),
+                ),
+                InterfaceSpec(
+                    tag="L-601",
+                    source_tag="IHX-320",
+                    target_tag="E-220",
+                    medium="secondary salt",
+                    role="secondary cold leg",
+                    nominal_temperature_c=secondary_hot - 100.0,
+                    nominal_pressure_bar_g=secondary_bar,
+                    nominal_flow_kg_s=secondary_flow,
+                    radioactivity_class="non-radioactive",
+                    basis=_basis(basis_status, "Secondary cold leg return to primary HX.", refs),
+                ),
+            ]
+        )
 
     # Power conversion interface (if defined)
     if dv.power_conversion != "not_yet_defined":
@@ -2206,96 +2306,104 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
         )
 
     # Auxiliary heat removal interfaces
-    interfaces.extend([
-        InterfaceSpec(
-            tag="L-800",
-            source_tag="R-100",
-            target_tag="AHR-801",
-            medium="thermal radiation and natural circulation",
-            role="passive decay heat removal from reactor",
-            nominal_temperature_c=nominal_temp,
-            nominal_pressure_bar_g=0.0,
-            nominal_flow_kg_s=max(power * 0.03, 0.5),  # ~3% of thermal power as decay heat
-            radioactivity_class="non-radioactive",
-            basis=_basis(basis_status, "Auxiliary heat removal provides passive shutdown cooling.", refs),
-        ),
-    ])
+    interfaces.extend(
+        [
+            InterfaceSpec(
+                tag="L-800",
+                source_tag="R-100",
+                target_tag="AHR-801",
+                medium="thermal radiation and natural circulation",
+                role="passive decay heat removal from reactor",
+                nominal_temperature_c=nominal_temp,
+                nominal_pressure_bar_g=0.0,
+                nominal_flow_kg_s=max(power * 0.03, 0.5),  # ~3% of thermal power as decay heat
+                radioactivity_class="non-radioactive",
+                basis=_basis(basis_status, "Auxiliary heat removal provides passive shutdown cooling.", refs),
+            ),
+        ]
+    )
 
     # Power block and heat sink interfaces (if present)
     if any(c.tag.startswith("PB-") for c in components):
         if dv.intermediate_loop == "present":
             # Secondary loop to power block
-            interfaces.extend([
-                InterfaceSpec(
-                    tag="L-700-hot",
-                    source_tag="IHX-320",
-                    target_tag="PB-700",
-                    medium="tertiary working fluid (steam/water/CO2)",
-                    role="hot leg to power conversion",
-                    nominal_temperature_c=secondary_hot - 20.0,
-                    nominal_pressure_bar_g=secondary_bar - 1.0,
-                    nominal_flow_kg_s=secondary_flow,
-                    radioactivity_class="non-radioactive",
-                    basis=_basis(basis_status, "Tertiary loop delivers heat to power conversion.", refs),
-                ),
-                InterfaceSpec(
-                    tag="L-700-cold",
-                    source_tag="PB-700",
-                    target_tag="IHX-320",
-                    medium="tertiary working fluid return",
-                    role="cold leg from power conversion",
-                    nominal_temperature_c=sink_ref + 30.0,
-                    nominal_pressure_bar_g=secondary_bar - 2.0,
-                    nominal_flow_kg_s=secondary_flow,
-                    radioactivity_class="non-radioactive",
-                    basis=_basis(basis_status, "Cooled tertiary fluid returns to intermediate HX.", refs),
-                ),
-            ])
+            interfaces.extend(
+                [
+                    InterfaceSpec(
+                        tag="L-700-hot",
+                        source_tag="IHX-320",
+                        target_tag="PB-700",
+                        medium="tertiary working fluid (steam/water/CO2)",
+                        role="hot leg to power conversion",
+                        nominal_temperature_c=secondary_hot - 20.0,
+                        nominal_pressure_bar_g=secondary_bar - 1.0,
+                        nominal_flow_kg_s=secondary_flow,
+                        radioactivity_class="non-radioactive",
+                        basis=_basis(basis_status, "Tertiary loop delivers heat to power conversion.", refs),
+                    ),
+                    InterfaceSpec(
+                        tag="L-700-cold",
+                        source_tag="PB-700",
+                        target_tag="IHX-320",
+                        medium="tertiary working fluid return",
+                        role="cold leg from power conversion",
+                        nominal_temperature_c=sink_ref + 30.0,
+                        nominal_pressure_bar_g=secondary_bar - 2.0,
+                        nominal_flow_kg_s=secondary_flow,
+                        radioactivity_class="non-radioactive",
+                        basis=_basis(basis_status, "Cooled tertiary fluid returns to intermediate HX.", refs),
+                    ),
+                ]
+            )
         else:
             # Direct primary to power block (less common)
-            interfaces.extend([
-                InterfaceSpec(
-                    tag="L-700-hot",
-                    source_tag="E-220",
-                    target_tag="PB-700",
-                    medium="secondary salt to power block",
-                    role="hot leg to power conversion",
-                    nominal_temperature_c=secondary_hot if dv.intermediate_loop == "present" else nominal_temp - 50.0,
-                    nominal_pressure_bar_g=secondary_bar,
-                    nominal_flow_kg_s=secondary_flow,
-                    radioactivity_class="non-radioactive",
-                    basis=_basis(basis_status, "Heat delivery to power conversion system.", refs),
-                ),
-            ])
+            interfaces.extend(
+                [
+                    InterfaceSpec(
+                        tag="L-700-hot",
+                        source_tag="E-220",
+                        target_tag="PB-700",
+                        medium="secondary salt to power block",
+                        role="hot leg to power conversion",
+                        nominal_temperature_c=secondary_hot if dv.intermediate_loop == "present" else nominal_temp - 50.0,
+                        nominal_pressure_bar_g=secondary_bar,
+                        nominal_flow_kg_s=secondary_flow,
+                        radioactivity_class="non-radioactive",
+                        basis=_basis(basis_status, "Heat delivery to power conversion system.", refs),
+                    ),
+                ]
+            )
 
     # Ultimate heat sink interfaces
     if any(c.tag.startswith("UHS-") for c in components):
-        interfaces.extend([
-            InterfaceSpec(
-                tag="L-801",
-                source_tag="PB-700",
-                target_tag="UHS-800",
-                medium="rejected heat to atmosphere/cooling water",
-                role="waste heat rejection",
-                nominal_temperature_c=sink_ref + 10.0,
-                nominal_pressure_bar_g=0.0,
-                nominal_flow_kg_s=power * 0.65,  # ~65% heat rejection at typical efficiency
-                radioactivity_class="non-radioactive",
-                basis=_basis(basis_status, "Final heat rejection to ultimate heat sink.", refs),
-            ),
-            InterfaceSpec(
-                tag="L-802",
-                source_tag="AHR-801",
-                target_tag="UHS-800",
-                medium="auxiliary cooling heat transfer",
-                role="decay heat rejection",
-                nominal_temperature_c=sink_ref + 5.0,
-                nominal_pressure_bar_g=0.0,
-                nominal_flow_kg_s=power * 0.03,
-                radioactivity_class="non-radioactive",
-                basis=_basis(basis_status, "Auxiliary heat removal path to ultimate heat sink.", refs),
-            ),
-        ])
+        interfaces.extend(
+            [
+                InterfaceSpec(
+                    tag="L-801",
+                    source_tag="PB-700",
+                    target_tag="UHS-800",
+                    medium="rejected heat to atmosphere/cooling water",
+                    role="waste heat rejection",
+                    nominal_temperature_c=sink_ref + 10.0,
+                    nominal_pressure_bar_g=0.0,
+                    nominal_flow_kg_s=power * 0.65,  # ~65% heat rejection at typical efficiency
+                    radioactivity_class="non-radioactive",
+                    basis=_basis(basis_status, "Final heat rejection to ultimate heat sink.", refs),
+                ),
+                InterfaceSpec(
+                    tag="L-802",
+                    source_tag="AHR-801",
+                    target_tag="UHS-800",
+                    medium="auxiliary cooling heat transfer",
+                    role="decay heat rejection",
+                    nominal_temperature_c=sink_ref + 5.0,
+                    nominal_pressure_bar_g=0.0,
+                    nominal_flow_kg_s=power * 0.03,
+                    radioactivity_class="non-radioactive",
+                    basis=_basis(basis_status, "Auxiliary heat removal path to ultimate heat sink.", refs),
+                ),
+            ]
+        )
 
     # ========================================================================
     # ADD DETAIL-LEVEL-SPECIFIC COMPONENTS
@@ -2322,30 +2430,32 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
 
         # Add pressure and flow instrumentation
         for i in range(1, 5):
-            components.extend([
-                ComponentSpec(
-                    tag=f"PT-30{i}",
-                    system_id="process_instrumentation",
-                    kind="pressure_transmitter",
-                    name=f"Pressure transmitter {i}",
-                    description=f"Pressure monitoring point {i} in primary system.",
-                    zone="reactor cell",
-                    material="Pressure transmitter with process isolator",
-                    design_pressure_bar_g=primary_bar * 1.5,
-                    basis=_basis(basis_status, "Distributed pressure monitoring.", refs),
-                ),
-                ComponentSpec(
-                    tag=f"FT-40{i}",
-                    system_id="process_instrumentation",
-                    kind="flow_transmitter",
-                    name=f"Flow transmitter {i}",
-                    description=f"Flow measurement point {i} for primary circulation.",
-                    zone="primary loop",
-                    material="Magnetic flowmeter or venturi with DP transmitter",
-                    nominal_flow_kg_s=primary_flow / num_pumps,
-                    basis=_basis(basis_status, "Flow monitoring for each circulation loop.", refs),
-                ),
-            ])
+            components.extend(
+                [
+                    ComponentSpec(
+                        tag=f"PT-30{i}",
+                        system_id="process_instrumentation",
+                        kind="pressure_transmitter",
+                        name=f"Pressure transmitter {i}",
+                        description=f"Pressure monitoring point {i} in primary system.",
+                        zone="reactor cell",
+                        material="Pressure transmitter with process isolator",
+                        design_pressure_bar_g=primary_bar * 1.5,
+                        basis=_basis(basis_status, "Distributed pressure monitoring.", refs),
+                    ),
+                    ComponentSpec(
+                        tag=f"FT-40{i}",
+                        system_id="process_instrumentation",
+                        kind="flow_transmitter",
+                        name=f"Flow transmitter {i}",
+                        description=f"Flow measurement point {i} for primary circulation.",
+                        zone="primary loop",
+                        material="Magnetic flowmeter or venturi with DP transmitter",
+                        nominal_flow_kg_s=primary_flow / num_pumps,
+                        basis=_basis(basis_status, "Flow monitoring for each circulation loop.", refs),
+                    ),
+                ]
+            )
 
         # Add valve components for detailed level
         for i in range(1, 7):
@@ -2355,7 +2465,7 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
                     system_id="primary_piping_valves",
                     kind="isolation_valve",
                     name=f"Primary isolation valve {i}",
-                    description=f"Isolation valve for maintenance or emergency isolation.",
+                    description="Isolation valve for maintenance or emergency isolation.",
                     zone="primary piping",
                     fluid=_salt_name(scope),
                     material="High-temperature valve with salt-compatible seals",
@@ -2368,184 +2478,190 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
 
         # Add secondary loop valves and instrumentation
         for i in range(1, 5):
-            components.extend([
-                ComponentSpec(
-                    tag=f"V-60{i}",
-                    system_id="secondary_piping_valves",
-                    kind="control_valve",
-                    name=f"Secondary control valve {i}",
-                    description=f"Flow control valve {i} in secondary loop.",
-                    zone="secondary piping",
-                    fluid="secondary salt",
-                    material="Control valve with pneumatic actuator",
-                    design_temperature_c=secondary_hot,
-                    design_pressure_bar_g=secondary_bar,
-                    fail_safe_position="fail open",
-                    basis=_basis(basis_status, "Secondary loop flow control.", refs),
-                ),
-                ComponentSpec(
-                    tag=f"TT-70{i}",
-                    system_id="process_instrumentation",
-                    kind="temperature_transmitter",
-                    name=f"Secondary temperature transmitter {i}",
-                    description=f"Temperature monitoring in secondary loop {i}.",
-                    zone="secondary piping",
-                    material="Thermocouple with transmitter",
-                    design_temperature_c=secondary_hot,
-                    basis=_basis(basis_status, "Secondary loop temperature monitoring.", refs),
-                ),
-            ])
+            components.extend(
+                [
+                    ComponentSpec(
+                        tag=f"V-60{i}",
+                        system_id="secondary_piping_valves",
+                        kind="control_valve",
+                        name=f"Secondary control valve {i}",
+                        description=f"Flow control valve {i} in secondary loop.",
+                        zone="secondary piping",
+                        fluid="secondary salt",
+                        material="Control valve with pneumatic actuator",
+                        design_temperature_c=secondary_hot,
+                        design_pressure_bar_g=secondary_bar,
+                        fail_safe_position="fail open",
+                        basis=_basis(basis_status, "Secondary loop flow control.", refs),
+                    ),
+                    ComponentSpec(
+                        tag=f"TT-70{i}",
+                        system_id="process_instrumentation",
+                        kind="temperature_transmitter",
+                        name=f"Secondary temperature transmitter {i}",
+                        description=f"Temperature monitoring in secondary loop {i}.",
+                        zone="secondary piping",
+                        material="Thermocouple with transmitter",
+                        design_temperature_c=secondary_hot,
+                        basis=_basis(basis_status, "Secondary loop temperature monitoring.", refs),
+                    ),
+                ]
+            )
 
         # Add chemistry and sampling components for detailed levels
-        components.extend([
-            ComponentSpec(
-                tag="CS-400",
-                system_id="salt_sampling",
-                kind="sampling_station",
-                name="Salt sampling and analysis station",
-                description="Sampling system for primary salt chemistry and impurity monitoring.",
-                zone="chemistry cell",
-                fluid=_salt_name(scope),
-                material="Sampling lines and analysis equipment",
-                design_temperature_c=nominal_temp,
-                design_pressure_bar_g=primary_bar,
-                basis=_basis(basis_status, "Chemistry monitoring ensures salt quality.", refs),
-            ),
-            ComponentSpec(
-                tag="RC-410",
-                system_id="redox_control",
-                kind="redox_controller",
-                name="Redox potential control system",
-                description="Chemical addition system for redox potential management and corrosion control.",
-                zone="chemistry cell",
-                fluid="reducing gas (H2) or oxidizing additives",
-                material="Gas control and injection equipment",
-                design_temperature_c=minimum_temp,
-                basis=_basis(basis_status, "Redox control mitigates corrosion.", refs),
-            ),
-            ComponentSpec(
-                tag="OG-302",
-                system_id="offgas_collection",
-                kind="offgas_compressor",
-                name="Off-gas compression system",
-                description="Compressor for off-gas collection and transfer to holdup volume.",
-                zone="off-gas cell",
-                fluid="noble gases and volatile fission products",
-                material="Hermetic compressor",
-                design_temperature_c=minimum_temp,
-                design_pressure_bar_g=5.0,
-                basis=_basis(basis_status, "Compression enables off-gas storage and decay.", refs),
-            ),
-            ComponentSpec(
-                tag="OG-303",
-                system_id="offgas_treatment",
-                kind="offgas_filter",
-                name="Off-gas filtration and scrubber",
-                description="Particulate filters and chemical scrubbers for off-gas cleanup before holdup.",
-                zone="off-gas cell",
-                fluid="off-gas stream",
-                material="HEPA filters and chemical scrubbers",
-                design_temperature_c=minimum_temp,
-                basis=_basis(basis_status, "Off-gas cleanup reduces release of particulates.", refs),
-            ),
-            ComponentSpec(
-                tag="OG-304",
-                system_id="offgas_disposal",
-                kind="stack_release",
-                name="Monitored stack release point",
-                description="Final release point with radiation monitoring for delayed off-gas after holdup decay.",
-                zone="off-gas release",
-                fluid="decayed noble gases",
-                material="Stack and radiation monitors",
-                basis=_basis(basis_status, "Monitored release after adequate decay holdup time.", refs),
-            ),
-            ComponentSpec(
-                tag="CV-350",
-                system_id="containment_ventilation",
-                kind="ventilation_system",
-                name="Containment ventilation and filtering",
-                description="HVAC system for cell atmosphere control with HEPA filtration.",
-                zone="containment cells",
-                fluid="cell atmosphere (air or inert gas)",
-                material="HVAC equipment and HEPA filter banks",
-                basis=_basis(basis_status, "Cell ventilation maintains sub-atmospheric pressure and air quality.", refs),
-            ),
-            ComponentSpec(
-                tag="SC-810",
-                system_id="shield_cooling",
-                kind="shield_cooler",
-                name="Biological shield cooling system",
-                description="Active cooling for concrete biological shields to prevent degradation.",
-                zone="shield structures",
-                fluid="cooling water or air",
-                material="Embedded cooling pipes and circulation equipment",
-                basis=_basis(basis_status, "Shield cooling prevents thermal degradation of concrete.", refs),
-            ),
-        ])
+        components.extend(
+            [
+                ComponentSpec(
+                    tag="CS-400",
+                    system_id="salt_sampling",
+                    kind="sampling_station",
+                    name="Salt sampling and analysis station",
+                    description="Sampling system for primary salt chemistry and impurity monitoring.",
+                    zone="chemistry cell",
+                    fluid=_salt_name(scope),
+                    material="Sampling lines and analysis equipment",
+                    design_temperature_c=nominal_temp,
+                    design_pressure_bar_g=primary_bar,
+                    basis=_basis(basis_status, "Chemistry monitoring ensures salt quality.", refs),
+                ),
+                ComponentSpec(
+                    tag="RC-410",
+                    system_id="redox_control",
+                    kind="redox_controller",
+                    name="Redox potential control system",
+                    description="Chemical addition system for redox potential management and corrosion control.",
+                    zone="chemistry cell",
+                    fluid="reducing gas (H2) or oxidizing additives",
+                    material="Gas control and injection equipment",
+                    design_temperature_c=minimum_temp,
+                    basis=_basis(basis_status, "Redox control mitigates corrosion.", refs),
+                ),
+                ComponentSpec(
+                    tag="OG-302",
+                    system_id="offgas_collection",
+                    kind="offgas_compressor",
+                    name="Off-gas compression system",
+                    description="Compressor for off-gas collection and transfer to holdup volume.",
+                    zone="off-gas cell",
+                    fluid="noble gases and volatile fission products",
+                    material="Hermetic compressor",
+                    design_temperature_c=minimum_temp,
+                    design_pressure_bar_g=5.0,
+                    basis=_basis(basis_status, "Compression enables off-gas storage and decay.", refs),
+                ),
+                ComponentSpec(
+                    tag="OG-303",
+                    system_id="offgas_treatment",
+                    kind="offgas_filter",
+                    name="Off-gas filtration and scrubber",
+                    description="Particulate filters and chemical scrubbers for off-gas cleanup before holdup.",
+                    zone="off-gas cell",
+                    fluid="off-gas stream",
+                    material="HEPA filters and chemical scrubbers",
+                    design_temperature_c=minimum_temp,
+                    basis=_basis(basis_status, "Off-gas cleanup reduces release of particulates.", refs),
+                ),
+                ComponentSpec(
+                    tag="OG-304",
+                    system_id="offgas_disposal",
+                    kind="stack_release",
+                    name="Monitored stack release point",
+                    description="Final release point with radiation monitoring for delayed off-gas after holdup decay.",
+                    zone="off-gas release",
+                    fluid="decayed noble gases",
+                    material="Stack and radiation monitors",
+                    basis=_basis(basis_status, "Monitored release after adequate decay holdup time.", refs),
+                ),
+                ComponentSpec(
+                    tag="CV-350",
+                    system_id="containment_ventilation",
+                    kind="ventilation_system",
+                    name="Containment ventilation and filtering",
+                    description="HVAC system for cell atmosphere control with HEPA filtration.",
+                    zone="containment cells",
+                    fluid="cell atmosphere (air or inert gas)",
+                    material="HVAC equipment and HEPA filter banks",
+                    basis=_basis(basis_status, "Cell ventilation maintains sub-atmospheric pressure and air quality.", refs),
+                ),
+                ComponentSpec(
+                    tag="SC-810",
+                    system_id="shield_cooling",
+                    kind="shield_cooler",
+                    name="Biological shield cooling system",
+                    description="Active cooling for concrete biological shields to prevent degradation.",
+                    zone="shield structures",
+                    fluid="cooling water or air",
+                    material="Embedded cooling pipes and circulation equipment",
+                    basis=_basis(basis_status, "Shield cooling prevents thermal degradation of concrete.", refs),
+                ),
+            ]
+        )
 
         # Add interfaces for new detailed components
-        interfaces.extend([
-            InterfaceSpec(
-                tag="L-400",
-                source_tag="R-100",
-                target_tag="CS-400",
-                medium=_salt_name(scope),
-                role="salt sampling extraction",
-                nominal_temperature_c=nominal_temp,
-                nominal_pressure_bar_g=primary_bar,
-                nominal_flow_kg_s=0.01,
-                radioactivity_class="radioactive",
-                basis=_basis(basis_status, "Sampling interface for chemistry monitoring.", refs),
-            ),
-            InterfaceSpec(
-                tag="L-411",
-                source_tag="RC-410",
-                target_tag="R-100",
-                medium="redox control gas",
-                role="chemical addition for redox control",
-                nominal_temperature_c=minimum_temp,
-                nominal_pressure_bar_g=primary_bar + 0.5,
-                nominal_flow_kg_s=0.001,
-                radioactivity_class="clean",
-                basis=_basis(basis_status, "Redox control gas injection interface.", refs),
-            ),
-            InterfaceSpec(
-                tag="L-302",
-                source_tag="OG-301",
-                target_tag="OG-302",
-                medium="raw off-gas",
-                role="off-gas collection to compression",
-                nominal_temperature_c=minimum_temp,
-                nominal_pressure_bar_g=primary_bar - 0.1,
-                nominal_flow_kg_s=0.01,
-                radioactivity_class="radioactive",
-                basis=_basis(basis_status, "Off-gas collection to compression system.", refs),
-            ),
-            InterfaceSpec(
-                tag="L-303",
-                source_tag="OG-302",
-                target_tag="OG-303",
-                medium="compressed off-gas",
-                role="off-gas to treatment",
-                nominal_temperature_c=minimum_temp,
-                nominal_pressure_bar_g=5.0,
-                nominal_flow_kg_s=0.01,
-                radioactivity_class="radioactive",
-                basis=_basis(basis_status, "Compressed off-gas to filtration and scrubbing.", refs),
-            ),
-            InterfaceSpec(
-                tag="L-304",
-                source_tag="OG-303",
-                target_tag="OG-304",
-                medium="treated off-gas",
-                role="off-gas to holdup and release",
-                nominal_temperature_c=minimum_temp,
-                nominal_pressure_bar_g=4.0,
-                nominal_flow_kg_s=0.01,
-                radioactivity_class="radioactive",
-                basis=_basis(basis_status, "Treated off-gas to monitored release after decay.", refs),
-            ),
-        ])
+        interfaces.extend(
+            [
+                InterfaceSpec(
+                    tag="L-400",
+                    source_tag="R-100",
+                    target_tag="CS-400",
+                    medium=_salt_name(scope),
+                    role="salt sampling extraction",
+                    nominal_temperature_c=nominal_temp,
+                    nominal_pressure_bar_g=primary_bar,
+                    nominal_flow_kg_s=0.01,
+                    radioactivity_class="radioactive",
+                    basis=_basis(basis_status, "Sampling interface for chemistry monitoring.", refs),
+                ),
+                InterfaceSpec(
+                    tag="L-411",
+                    source_tag="RC-410",
+                    target_tag="R-100",
+                    medium="redox control gas",
+                    role="chemical addition for redox control",
+                    nominal_temperature_c=minimum_temp,
+                    nominal_pressure_bar_g=primary_bar + 0.5,
+                    nominal_flow_kg_s=0.001,
+                    radioactivity_class="clean",
+                    basis=_basis(basis_status, "Redox control gas injection interface.", refs),
+                ),
+                InterfaceSpec(
+                    tag="L-302",
+                    source_tag="OG-301",
+                    target_tag="OG-302",
+                    medium="raw off-gas",
+                    role="off-gas collection to compression",
+                    nominal_temperature_c=minimum_temp,
+                    nominal_pressure_bar_g=primary_bar - 0.1,
+                    nominal_flow_kg_s=0.01,
+                    radioactivity_class="radioactive",
+                    basis=_basis(basis_status, "Off-gas collection to compression system.", refs),
+                ),
+                InterfaceSpec(
+                    tag="L-303",
+                    source_tag="OG-302",
+                    target_tag="OG-303",
+                    medium="compressed off-gas",
+                    role="off-gas to treatment",
+                    nominal_temperature_c=minimum_temp,
+                    nominal_pressure_bar_g=5.0,
+                    nominal_flow_kg_s=0.01,
+                    radioactivity_class="radioactive",
+                    basis=_basis(basis_status, "Compressed off-gas to filtration and scrubbing.", refs),
+                ),
+                InterfaceSpec(
+                    tag="L-304",
+                    source_tag="OG-303",
+                    target_tag="OG-304",
+                    medium="treated off-gas",
+                    role="off-gas to holdup and release",
+                    nominal_temperature_c=minimum_temp,
+                    nominal_pressure_bar_g=4.0,
+                    nominal_flow_kg_s=0.01,
+                    radioactivity_class="radioactive",
+                    basis=_basis(basis_status, "Treated off-gas to monitored release after decay.", refs),
+                ),
+            ]
+        )
 
     # Add comprehensive-level components (balance of plant details)
     if detail_level == "comprehensive":
@@ -2587,28 +2703,30 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
 
         # Add additional instrumentation for comprehensive
         for i in range(1, 11):
-            components.extend([
-                ComponentSpec(
-                    tag=f"LT-80{i}",
-                    system_id="process_instrumentation",
-                    kind="level_transmitter",
-                    name=f"Level transmitter {i}",
-                    description=f"Level monitoring for tank or vessel {i}.",
-                    zone="process area",
-                    material="Level transmitter with appropriate range",
-                    basis=_basis(basis_status, "Level monitoring for inventory tracking.", refs),
-                ),
-                ComponentSpec(
-                    tag=f"RM-90{i}",
-                    system_id="radiation_monitoring",
-                    kind="radiation_monitor",
-                    name=f"Radiation monitor {i}",
-                    description=f"Area radiation monitor {i} for worker protection.",
-                    zone="plant areas",
-                    material="Gamma and neutron radiation detector",
-                    basis=_basis(basis_status, "Radiation monitoring for occupational safety.", refs),
-                ),
-            ])
+            components.extend(
+                [
+                    ComponentSpec(
+                        tag=f"LT-80{i}",
+                        system_id="process_instrumentation",
+                        kind="level_transmitter",
+                        name=f"Level transmitter {i}",
+                        description=f"Level monitoring for tank or vessel {i}.",
+                        zone="process area",
+                        material="Level transmitter with appropriate range",
+                        basis=_basis(basis_status, "Level monitoring for inventory tracking.", refs),
+                    ),
+                    ComponentSpec(
+                        tag=f"RM-90{i}",
+                        system_id="radiation_monitoring",
+                        kind="radiation_monitor",
+                        name=f"Radiation monitor {i}",
+                        description=f"Area radiation monitor {i} for worker protection.",
+                        zone="plant areas",
+                        material="Gamma and neutron radiation detector",
+                        basis=_basis(basis_status, "Radiation monitoring for occupational safety.", refs),
+                    ),
+                ]
+            )
 
         # Add comprehensive heat exchanger details (tubes, headers, etc.)
         hx_details = []
@@ -2632,123 +2750,127 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
 
         # Add pump details (impeller, casing, motor, etc.)
         for pump_num in range(num_pumps):
-            components.extend([
-                ComponentSpec(
-                    tag=f"P-20{pump_num}-M",
-                    system_id="primary_circulation",
-                    kind="pump_motor",
-                    name=f"Primary pump {pump_num} motor",
-                    description=f"Electric motor for primary pump {pump_num}.",
-                    zone="primary pump cell",
-                    material="Electric motor with VFD",
-                    basis=_basis(basis_status, "Pump motor provides circulation power.", refs),
-                ),
-                ComponentSpec(
-                    tag=f"P-20{pump_num}-I",
-                    system_id="primary_circulation",
-                    kind="pump_impeller",
-                    name=f"Primary pump {pump_num} impeller",
-                    description=f"Impeller assembly for primary pump {pump_num}.",
-                    zone="primary pump cell",
-                    fluid=_salt_name(scope),
-                    material="Hastelloy-N impeller",
-                    design_temperature_c=nominal_temp,
-                    basis=_basis(basis_status, "Pump impeller provides fluid momentum.", refs),
-                ),
-                ComponentSpec(
-                    tag=f"P-20{pump_num}-S",
-                    system_id="primary_circulation",
-                    kind="pump_seal",
-                    name=f"Primary pump {pump_num} shaft seal",
-                    description=f"Mechanical seal assembly for shaft penetration.",
-                    zone="primary pump cell",
-                    material="Mechanical seal or frozen seal",
-                    design_temperature_c=nominal_temp,
-                    design_pressure_bar_g=primary_bar,
-                    basis=_basis(basis_status, "Shaft seal prevents leakage.", refs),
-                ),
-            ])
+            components.extend(
+                [
+                    ComponentSpec(
+                        tag=f"P-20{pump_num}-M",
+                        system_id="primary_circulation",
+                        kind="pump_motor",
+                        name=f"Primary pump {pump_num} motor",
+                        description=f"Electric motor for primary pump {pump_num}.",
+                        zone="primary pump cell",
+                        material="Electric motor with VFD",
+                        basis=_basis(basis_status, "Pump motor provides circulation power.", refs),
+                    ),
+                    ComponentSpec(
+                        tag=f"P-20{pump_num}-I",
+                        system_id="primary_circulation",
+                        kind="pump_impeller",
+                        name=f"Primary pump {pump_num} impeller",
+                        description=f"Impeller assembly for primary pump {pump_num}.",
+                        zone="primary pump cell",
+                        fluid=_salt_name(scope),
+                        material="Hastelloy-N impeller",
+                        design_temperature_c=nominal_temp,
+                        basis=_basis(basis_status, "Pump impeller provides fluid momentum.", refs),
+                    ),
+                    ComponentSpec(
+                        tag=f"P-20{pump_num}-S",
+                        system_id="primary_circulation",
+                        kind="pump_seal",
+                        name=f"Primary pump {pump_num} shaft seal",
+                        description="Mechanical seal assembly for shaft penetration.",
+                        zone="primary pump cell",
+                        material="Mechanical seal or frozen seal",
+                        design_temperature_c=nominal_temp,
+                        design_pressure_bar_g=primary_bar,
+                        basis=_basis(basis_status, "Shaft seal prevents leakage.", refs),
+                    ),
+                ]
+            )
 
         # Add balance of plant systems
-        components.extend([
-            ComponentSpec(
-                tag="SW-500",
-                system_id="service_water",
-                kind="service_water_system",
-                name="Service water distribution system",
-                description="Non-safety-related service water for plant support systems and cooling.",
-                zone="service water area",
-                fluid="demineralized water",
-                material="Stainless steel piping and pumps",
-                design_pressure_bar_g=10.0,
-                basis=_basis(basis_status, "Service water supports auxiliary cooling needs.", refs),
-            ),
-            ComponentSpec(
-                tag="IA-510",
-                system_id="instrument_air",
-                kind="instrument_air_system",
-                name="Instrument air compression and distribution",
-                description="Compressed air system for pneumatic actuators and instruments.",
-                zone="mechanical systems area",
-                fluid="compressed air",
-                material="Air compressors and distribution piping",
-                design_pressure_bar_g=8.0,
-                basis=_basis(basis_status, "Instrument air provides pneumatic actuation.", refs),
-            ),
-            ComponentSpec(
-                tag="FP-520",
-                system_id="fire_protection",
-                kind="fire_suppression",
-                name="Fire detection and suppression system",
-                description="Fire detection, alarm, and automated suppression for plant areas.",
-                zone="plant-wide",
-                fluid="water or inert gas",
-                material="Fire detection and suppression equipment",
-                basis=_basis(basis_status, "Fire protection for plant safety.", refs),
-            ),
-            ComponentSpec(
-                tag="RW-530",
-                system_id="radioactive_waste",
-                kind="waste_storage",
-                name="Radioactive waste storage and processing",
-                description="Collection, processing, and storage of solid and liquid radioactive waste.",
-                zone="radioactive waste area",
-                fluid="various waste streams",
-                material="Shielded tanks and processing equipment",
-                basis=_basis(basis_status, "Waste management for operational wastes.", refs),
-            ),
-            ComponentSpec(
-                tag="CR-900",
-                system_id="control_facilities",
-                kind="control_room",
-                name="Main control room",
-                description="Staffed control room with operator interface, displays, and manual controls.",
-                zone="control building",
-                material="Control consoles, displays, and communication equipment",
-                basis=_basis(basis_status, "Control room for plant operation and monitoring.", refs),
-            ),
-            ComponentSpec(
-                tag="EP-910",
-                system_id="emergency_power",
-                kind="diesel_generator",
-                name="Emergency diesel generator",
-                description="Standby generator for loss of normal power scenarios.",
-                zone="electrical building",
-                fluid="diesel fuel",
-                material="Diesel generator set with fuel tank",
-                basis=_basis(basis_status, "Emergency power for safety systems.", refs),
-            ),
-            ComponentSpec(
-                tag="UPS-920",
-                system_id="ups_system",
-                kind="ups_battery_bank",
-                name="Uninterruptible power supply",
-                description="Battery-backed UPS for critical instrumentation and control during transients.",
-                zone="electrical room",
-                material="UPS units and battery banks",
-                basis=_basis(basis_status, "UPS provides continuous power to safety systems.", refs),
-            ),
-        ])
+        components.extend(
+            [
+                ComponentSpec(
+                    tag="SW-500",
+                    system_id="service_water",
+                    kind="service_water_system",
+                    name="Service water distribution system",
+                    description="Non-safety-related service water for plant support systems and cooling.",
+                    zone="service water area",
+                    fluid="demineralized water",
+                    material="Stainless steel piping and pumps",
+                    design_pressure_bar_g=10.0,
+                    basis=_basis(basis_status, "Service water supports auxiliary cooling needs.", refs),
+                ),
+                ComponentSpec(
+                    tag="IA-510",
+                    system_id="instrument_air",
+                    kind="instrument_air_system",
+                    name="Instrument air compression and distribution",
+                    description="Compressed air system for pneumatic actuators and instruments.",
+                    zone="mechanical systems area",
+                    fluid="compressed air",
+                    material="Air compressors and distribution piping",
+                    design_pressure_bar_g=8.0,
+                    basis=_basis(basis_status, "Instrument air provides pneumatic actuation.", refs),
+                ),
+                ComponentSpec(
+                    tag="FP-520",
+                    system_id="fire_protection",
+                    kind="fire_suppression",
+                    name="Fire detection and suppression system",
+                    description="Fire detection, alarm, and automated suppression for plant areas.",
+                    zone="plant-wide",
+                    fluid="water or inert gas",
+                    material="Fire detection and suppression equipment",
+                    basis=_basis(basis_status, "Fire protection for plant safety.", refs),
+                ),
+                ComponentSpec(
+                    tag="RW-530",
+                    system_id="radioactive_waste",
+                    kind="waste_storage",
+                    name="Radioactive waste storage and processing",
+                    description="Collection, processing, and storage of solid and liquid radioactive waste.",
+                    zone="radioactive waste area",
+                    fluid="various waste streams",
+                    material="Shielded tanks and processing equipment",
+                    basis=_basis(basis_status, "Waste management for operational wastes.", refs),
+                ),
+                ComponentSpec(
+                    tag="CR-900",
+                    system_id="control_facilities",
+                    kind="control_room",
+                    name="Main control room",
+                    description="Staffed control room with operator interface, displays, and manual controls.",
+                    zone="control building",
+                    material="Control consoles, displays, and communication equipment",
+                    basis=_basis(basis_status, "Control room for plant operation and monitoring.", refs),
+                ),
+                ComponentSpec(
+                    tag="EP-910",
+                    system_id="emergency_power",
+                    kind="diesel_generator",
+                    name="Emergency diesel generator",
+                    description="Standby generator for loss of normal power scenarios.",
+                    zone="electrical building",
+                    fluid="diesel fuel",
+                    material="Diesel generator set with fuel tank",
+                    basis=_basis(basis_status, "Emergency power for safety systems.", refs),
+                ),
+                ComponentSpec(
+                    tag="UPS-920",
+                    system_id="ups_system",
+                    kind="ups_battery_bank",
+                    name="Uninterruptible power supply",
+                    description="Battery-backed UPS for critical instrumentation and control during transients.",
+                    zone="electrical room",
+                    material="UPS units and battery banks",
+                    basis=_basis(basis_status, "UPS provides continuous power to safety systems.", refs),
+                ),
+            ]
+        )
 
         # Add more comprehensive instrumentation and control components
         for i in range(1, 21):  # 20 additional control system components
@@ -2767,55 +2889,59 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
 
         # Add electrical distribution components
         for i in range(1, 11):
-            components.extend([
-                ComponentSpec(
-                    tag=f"PNL-{i}",
-                    system_id="normal_power",
-                    kind="electrical_panel",
-                    name=f"Electrical distribution panel {i}",
-                    description=f"Power distribution panel {i} for plant loads.",
-                    zone="electrical rooms",
-                    material="Switchgear and circuit breakers",
-                    basis=_basis(basis_status, "Electrical panels distribute power to loads.", refs),
-                ),
-                ComponentSpec(
-                    tag=f"TR-{i}",
-                    system_id="normal_power",
-                    kind="transformer",
-                    name=f"Power transformer {i}",
-                    description=f"Voltage transformation unit {i}.",
-                    zone="electrical yard",
-                    material="Oil-filled or dry-type transformer",
-                    basis=_basis(basis_status, "Transformers provide voltage levels for different loads.", refs),
-                ),
-            ])
+            components.extend(
+                [
+                    ComponentSpec(
+                        tag=f"PNL-{i}",
+                        system_id="normal_power",
+                        kind="electrical_panel",
+                        name=f"Electrical distribution panel {i}",
+                        description=f"Power distribution panel {i} for plant loads.",
+                        zone="electrical rooms",
+                        material="Switchgear and circuit breakers",
+                        basis=_basis(basis_status, "Electrical panels distribute power to loads.", refs),
+                    ),
+                    ComponentSpec(
+                        tag=f"TR-{i}",
+                        system_id="normal_power",
+                        kind="transformer",
+                        name=f"Power transformer {i}",
+                        description=f"Voltage transformation unit {i}.",
+                        zone="electrical yard",
+                        material="Oil-filled or dry-type transformer",
+                        basis=_basis(basis_status, "Transformers provide voltage levels for different loads.", refs),
+                    ),
+                ]
+            )
 
         # Add HVAC components for comprehensive detail
         for i in range(1, 7):
-            components.extend([
-                ComponentSpec(
-                    tag=f"HVAC-{i}",
-                    system_id="cell_hvac",
-                    kind="hvac_unit",
-                    name=f"HVAC unit {i}",
-                    description=f"Heating, ventilation, and air conditioning unit {i} for plant areas.",
-                    zone=f"plant area {i}",
-                    fluid="conditioned air",
-                    material="HVAC equipment with filters and controls",
-                    basis=_basis(basis_status, "HVAC maintains environmental conditions.", refs),
-                ),
-                ComponentSpec(
-                    tag=f"HEPA-{i}",
-                    system_id="containment_ventilation",
-                    kind="hepa_filter",
-                    name=f"HEPA filter bank {i}",
-                    description=f"High-efficiency particulate air filter bank {i}.",
-                    zone=f"ventilation system {i}",
-                    fluid="exhaust air",
-                    material="HEPA filter assemblies",
-                    basis=_basis(basis_status, "HEPA filters prevent radioactive particulate release.", refs),
-                ),
-            ])
+            components.extend(
+                [
+                    ComponentSpec(
+                        tag=f"HVAC-{i}",
+                        system_id="cell_hvac",
+                        kind="hvac_unit",
+                        name=f"HVAC unit {i}",
+                        description=f"Heating, ventilation, and air conditioning unit {i} for plant areas.",
+                        zone=f"plant area {i}",
+                        fluid="conditioned air",
+                        material="HVAC equipment with filters and controls",
+                        basis=_basis(basis_status, "HVAC maintains environmental conditions.", refs),
+                    ),
+                    ComponentSpec(
+                        tag=f"HEPA-{i}",
+                        system_id="containment_ventilation",
+                        kind="hepa_filter",
+                        name=f"HEPA filter bank {i}",
+                        description=f"High-efficiency particulate air filter bank {i}.",
+                        zone=f"ventilation system {i}",
+                        fluid="exhaust air",
+                        material="HEPA filter assemblies",
+                        basis=_basis(basis_status, "HEPA filters prevent radioactive particulate release.", refs),
+                    ),
+                ]
+            )
 
         # Add support structure components
         for i in range(1, 16):
@@ -2833,77 +2959,89 @@ def _expanded_components(scope: ScopeV1, detail_level: str) -> tuple[list[Compon
             )
 
         # Interfaces for comprehensive-level balance of plant
-        interfaces.extend([
-            InterfaceSpec(
-                tag="L-500",
-                source_tag="SW-500",
-                target_tag="UHS-800",
-                medium="service cooling water",
-                role="cooling water supply to heat sink",
-                nominal_temperature_c=sink_ref,
-                nominal_pressure_bar_g=5.0,
-                nominal_flow_kg_s=power * 0.5,
-                radioactivity_class="non-radioactive",
-                basis=_basis(basis_status, "Service water provides cooling medium to heat rejection.", refs),
-            ),
-            InterfaceSpec(
-                tag="L-510",
-                source_tag="IA-510",
-                target_tag="R-100",
-                medium="instrument air",
-                role="pneumatic control air supply",
-                nominal_temperature_c=minimum_temp,
-                nominal_pressure_bar_g=7.0,
-                nominal_flow_kg_s=0.1,
-                radioactivity_class="clean",
-                basis=_basis(basis_status, "Instrument air for valve actuators and controls.", refs),
-            ),
-            InterfaceSpec(
-                tag="L-901",
-                source_tag="EL-900",
-                target_tag="CR-900",
-                medium="electrical power",
-                role="power distribution to control room",
-                nominal_temperature_c=minimum_temp,
-                radioactivity_class="non-radioactive",
-                basis=_basis(basis_status, "Electrical power for control room operation.", refs),
-            ),
-            InterfaceSpec(
-                tag="L-911",
-                source_tag="EP-910",
-                target_tag="EL-900",
-                medium="emergency electrical power",
-                role="backup power supply",
-                nominal_temperature_c=minimum_temp,
-                radioactivity_class="non-radioactive",
-                basis=_basis(basis_status, "Emergency generator supplies power on loss of normal power.", refs),
-            ),
-            InterfaceSpec(
-                tag="L-921",
-                source_tag="UPS-920",
-                target_tag="EL-900",
-                medium="UPS electrical power",
-                role="uninterruptible power for critical loads",
-                nominal_temperature_c=minimum_temp,
-                radioactivity_class="non-radioactive",
-                basis=_basis(basis_status, "UPS provides continuous power to safety instrumentation.", refs),
-            ),
-        ])
+        interfaces.extend(
+            [
+                InterfaceSpec(
+                    tag="L-500",
+                    source_tag="SW-500",
+                    target_tag="UHS-800",
+                    medium="service cooling water",
+                    role="cooling water supply to heat sink",
+                    nominal_temperature_c=sink_ref,
+                    nominal_pressure_bar_g=5.0,
+                    nominal_flow_kg_s=power * 0.5,
+                    radioactivity_class="non-radioactive",
+                    basis=_basis(basis_status, "Service water provides cooling medium to heat rejection.", refs),
+                ),
+                InterfaceSpec(
+                    tag="L-510",
+                    source_tag="IA-510",
+                    target_tag="R-100",
+                    medium="instrument air",
+                    role="pneumatic control air supply",
+                    nominal_temperature_c=minimum_temp,
+                    nominal_pressure_bar_g=7.0,
+                    nominal_flow_kg_s=0.1,
+                    radioactivity_class="clean",
+                    basis=_basis(basis_status, "Instrument air for valve actuators and controls.", refs),
+                ),
+                InterfaceSpec(
+                    tag="L-901",
+                    source_tag="EL-900",
+                    target_tag="CR-900",
+                    medium="electrical power",
+                    role="power distribution to control room",
+                    nominal_temperature_c=minimum_temp,
+                    radioactivity_class="non-radioactive",
+                    basis=_basis(basis_status, "Electrical power for control room operation.", refs),
+                ),
+                InterfaceSpec(
+                    tag="L-911",
+                    source_tag="EP-910",
+                    target_tag="EL-900",
+                    medium="emergency electrical power",
+                    role="backup power supply",
+                    nominal_temperature_c=minimum_temp,
+                    radioactivity_class="non-radioactive",
+                    basis=_basis(basis_status, "Emergency generator supplies power on loss of normal power.", refs),
+                ),
+                InterfaceSpec(
+                    tag="L-921",
+                    source_tag="UPS-920",
+                    target_tag="EL-900",
+                    medium="UPS electrical power",
+                    role="uninterruptible power for critical loads",
+                    nominal_temperature_c=minimum_temp,
+                    radioactivity_class="non-radioactive",
+                    basis=_basis(basis_status, "UPS provides continuous power to safety instrumentation.", refs),
+                ),
+            ]
+        )
 
     # Update assumptions
-    assumptions.extend([
-        f"Reactor core system synthesized with {7 if dv.neutron_spectrum != 'thermal' else 8} major components including vessel, internals, shields.",
-        f"Moderator and reflector system added with 7 components for thermal spectrum operation." if dv.neutron_spectrum == "thermal" else "No moderator system required for fast/epithermal spectrum.",
-        f"Reactivity control system includes 3 control rod assemblies with drives and position indication.",
-        f"Primary heat transport synthesized with {num_hx} heat exchangers in parallel configuration.",
-        f"Secondary/intermediate system added with circulation pumps and heat exchangers." if dv.intermediate_loop == "present" else "No intermediate loop in this configuration.",
-        f"Fuel handling system added for circulating liquid fuel operations." if dv.fuel_form == "circulating_liquid_fuel" else "Static fuel configuration - no fuel handling system.",
-        f"Shutdown drain system added with drain tank and freeze plug." if dv.drain_system != "none_applicable" else "No drain system in this configuration.",
-        f"Auxiliary systems (off-gas, chemistry, heat removal) connected via {len([i for i in interfaces if i.tag.startswith('L-')])} interfaces.",
-        f"Detail level '{detail_level}' generated {len(components)} components and {len(interfaces)} interfaces.",
-        "Component positions for visualization will be calculated algorithmically based on system grouping.",
-        "All component tags follow systematic numbering scheme: subsystem groups in 100s intervals.",
-    ])
+    assumptions.extend(
+        [
+            f"Reactor core system synthesized with {7 if dv.neutron_spectrum != 'thermal' else 8} major components including vessel, internals, shields.",
+            "Moderator and reflector system added with 7 components for thermal spectrum operation."
+            if dv.neutron_spectrum == "thermal"
+            else "No moderator system required for fast/epithermal spectrum.",
+            "Reactivity control system includes 3 control rod assemblies with drives and position indication.",
+            f"Primary heat transport synthesized with {num_hx} heat exchangers in parallel configuration.",
+            "Secondary/intermediate system added with circulation pumps and heat exchangers."
+            if dv.intermediate_loop == "present"
+            else "No intermediate loop in this configuration.",
+            "Fuel handling system added for circulating liquid fuel operations."
+            if dv.fuel_form == "circulating_liquid_fuel"
+            else "Static fuel configuration - no fuel handling system.",
+            "Shutdown drain system added with drain tank and freeze plug."
+            if dv.drain_system != "none_applicable"
+            else "No drain system in this configuration.",
+            f"Auxiliary systems (off-gas, chemistry, heat removal) connected via {len([i for i in interfaces if i.tag.startswith('L-')])} interfaces.",
+            f"Detail level '{detail_level}' generated {len(components)} components and {len(interfaces)} interfaces.",
+            "Component positions for visualization will be calculated algorithmically based on system grouping.",
+            "All component tags follow systematic numbering scheme: subsystem groups in 100s intervals.",
+        ]
+    )
 
     # Return the expanded component set with interfaces and assumptions
     return components, interfaces, assumptions
@@ -2939,7 +3077,7 @@ def _instruments(scope: ScopeV1, defaults: SimulationDefaults) -> list[Instrumen
             measured_variable="primary_pressure",
             service="reactor / primary loop pressure",
             location_tag="R-100",
-            measurement_range=f"-0.2 to {defaults.trip_high_temp_c/100 + 8:.1f} bar(g)",
+            measurement_range=f"-0.2 to {defaults.trip_high_temp_c / 100 + 8:.1f} bar(g)",
             uncertainty="+/-0.25% of span",
             safety_significant=True,
             basis=_basis(basis_status, "Primary pressure is used for protection and operator monitoring.", refs),
@@ -3038,7 +3176,9 @@ def _controls(scope: ScopeV1, defaults: SimulationDefaults) -> tuple[list[Contro
                 SetpointSpec(name="rated_power", value=defaults.nominal_power_mwth, unit="MWth", status=status),
                 SetpointSpec(name="normal_demand_high", value=1.0, unit="fraction of rated", status=status),
             ],
-            basis=_basis(status, "Supervisory power loop synthesized from Step 1 load-follow and controls representation selections.", refs),
+            basis=_basis(
+                status, "Supervisory power loop synthesized from Step 1 load-follow and controls representation selections.", refs
+            ),
         ),
         ControlLoopSpec(
             tag="FIC-101",
@@ -3076,9 +3216,17 @@ def _controls(scope: ScopeV1, defaults: SimulationDefaults) -> tuple[list[Contro
             actuator_tag="V-301",
             fail_safe_position="isolate and vent to protected path",
             setpoints=[
-                SetpointSpec(name="reactor_headspace_pressure", value=1.0, unit="bar(g) nominal bias", status="placeholder", note="Finalize from detailed pressure-balance design."),
+                SetpointSpec(
+                    name="reactor_headspace_pressure",
+                    value=1.0,
+                    unit="bar(g) nominal bias",
+                    status="placeholder",
+                    note="Finalize from detailed pressure-balance design.",
+                ),
             ],
-            basis=_basis(status, "Gas management and pressure balancing follow the FEED gas/off-gas architecture and Step 2 baseline needs.", refs),
+            basis=_basis(
+                status, "Gas management and pressure balancing follow the FEED gas/off-gas architecture and Step 2 baseline needs.", refs
+            ),
         ),
     ]
     if scope.design_variant.fuel_form == "circulating_liquid_fuel":
@@ -3092,7 +3240,12 @@ def _controls(scope: ScopeV1, defaults: SimulationDefaults) -> tuple[list[Contro
                 actuator_tag="C-201",
                 fail_safe_position="hold last safe addition and alarm",
                 setpoints=[
-                    SetpointSpec(name="redox_window", unit="mV equivalent", status="placeholder", note="Project-specific electrochemical window required."),
+                    SetpointSpec(
+                        name="redox_window",
+                        unit="mV equivalent",
+                        status="placeholder",
+                        note="Project-specific electrochemical window required.",
+                    ),
                 ],
                 basis=_basis(status, "Redox control loop generated because chemistry is explicitly in scope.", refs),
             )
@@ -3108,7 +3261,9 @@ def _controls(scope: ScopeV1, defaults: SimulationDefaults) -> tuple[list[Contro
                 actuator_tag="FP-501",
                 fail_safe_position="melt-open on loss of power or protective command",
                 setpoints=[
-                    SetpointSpec(name="freeze_plug_hold_temperature", value=max(defaults.minimum_salt_temp_c - 40.0, 250.0), unit="C", status=status),
+                    SetpointSpec(
+                        name="freeze_plug_hold_temperature", value=max(defaults.minimum_salt_temp_c - 40.0, 250.0), unit="C", status=status
+                    ),
                 ],
                 basis=_basis(status, "Freeze-plug control loop follows the selected shutdown architecture.", refs),
             )
@@ -3124,7 +3279,12 @@ def _controls(scope: ScopeV1, defaults: SimulationDefaults) -> tuple[list[Contro
             actuations=[
                 ActuationSpec(sequence=1, action="Insert / de-energize control elements", target="CR-101"),
                 ActuationSpec(sequence=2, action="Latch reactor trip and block power-raising commands", target="PIC-101"),
-                ActuationSpec(sequence=3, action="Open protective drain path if drain-capable architecture is selected", target="D-501", delay_s=defaults.passive_trip_delay_s),
+                ActuationSpec(
+                    sequence=3,
+                    action="Open protective drain path if drain-capable architecture is selected",
+                    target="D-501",
+                    delay_s=defaults.passive_trip_delay_s,
+                ),
             ],
             basis=_basis(status, "Thermal limit trip synthesized from FEED trip categories and Step 1 acceptance needs.", refs),
         ),
@@ -3133,13 +3293,24 @@ def _controls(scope: ScopeV1, defaults: SimulationDefaults) -> tuple[list[Contro
             name="Low-low primary flow trip",
             cause_logic="Primary circulation falls below the minimum safe fraction of nominal for a protective duration window.",
             monitored_signals=["FT-101"],
-            setpoints=[SetpointSpec(name="trip_low_primary_flow", value=defaults.trip_low_primary_flow_frac, unit="fraction of nominal", status=status)],
+            setpoints=[
+                SetpointSpec(
+                    name="trip_low_primary_flow", value=defaults.trip_low_primary_flow_frac, unit="fraction of nominal", status=status
+                )
+            ],
             actuations=[
                 ActuationSpec(sequence=1, action="Latch reactor trip", target="R-100"),
                 ActuationSpec(sequence=2, action="Command safe heat-removal alignment", target="P-601"),
-                ActuationSpec(sequence=3, action="Open drain path if decay heat cannot be maintained", target="D-501", delay_s=defaults.passive_trip_delay_s),
+                ActuationSpec(
+                    sequence=3,
+                    action="Open drain path if decay heat cannot be maintained",
+                    target="D-501",
+                    delay_s=defaults.passive_trip_delay_s,
+                ),
             ],
-            basis=_basis(status, "Flow trip matches the Step 2 requirement to simulate control/protection actions and FEED trip categories.", refs),
+            basis=_basis(
+                status, "Flow trip matches the Step 2 requirement to simulate control/protection actions and FEED trip categories.", refs
+            ),
         ),
         TripSpec(
             tag="RPS-103",
@@ -3153,9 +3324,18 @@ def _controls(scope: ScopeV1, defaults: SimulationDefaults) -> tuple[list[Contro
             actuations=[
                 ActuationSpec(sequence=1, action="Drive power demand to minimum", target="PIC-101"),
                 ActuationSpec(sequence=2, action="Latch trip if condition persists", target="R-100", delay_s=30.0),
-                ActuationSpec(sequence=3, action="Transfer to drained or passive cooldown state", target="AHR-801", delay_s=defaults.passive_trip_delay_s),
+                ActuationSpec(
+                    sequence=3,
+                    action="Transfer to drained or passive cooldown state",
+                    target="AHR-801",
+                    delay_s=defaults.passive_trip_delay_s,
+                ),
             ],
-            basis=_basis("generated_estimate", "Heat-sink upset trip generated because Step 1 event libraries include LOFC and loss-of-heat-sink events.", refs),
+            basis=_basis(
+                "generated_estimate",
+                "Heat-sink upset trip generated because Step 1 event libraries include LOFC and loss-of-heat-sink events.",
+                refs,
+            ),
         ),
         TripSpec(
             tag="RPS-104",
@@ -3164,10 +3344,14 @@ def _controls(scope: ScopeV1, defaults: SimulationDefaults) -> tuple[list[Contro
             monitored_signals=["manual_estop", "essential_power_status"],
             actuations=[
                 ActuationSpec(sequence=1, action="Insert control elements", target="CR-101"),
-                ActuationSpec(sequence=2, action="Hold or open drain path per architecture", target="D-501", delay_s=defaults.passive_trip_delay_s),
+                ActuationSpec(
+                    sequence=2, action="Hold or open drain path per architecture", target="D-501", delay_s=defaults.passive_trip_delay_s
+                ),
                 ActuationSpec(sequence=3, action="Align UPS-backed monitoring and safe-state annunciation", target="EL-901"),
             ],
-            basis=_basis(status, "Generated from FEED PSMS logic and Step 2 requirement to model fail-safe positions and actuation delays.", refs),
+            basis=_basis(
+                status, "Generated from FEED PSMS logic and Step 2 requirement to model fail-safe positions and actuation delays.", refs
+            ),
         ),
     ]
     if scope.design_variant.fuel_form == "circulating_liquid_fuel":
@@ -3179,7 +3363,9 @@ def _controls(scope: ScopeV1, defaults: SimulationDefaults) -> tuple[list[Contro
                 monitored_signals=["RIT-301", "PT-302"],
                 setpoints=[SetpointSpec(name="radiation_trip", unit="design-specific activity / dose rate", status="placeholder")],
                 actuations=[
-                    ActuationSpec(sequence=1, action="Isolate non-essential pathways across functional containment boundary", target="CN-901"),
+                    ActuationSpec(
+                        sequence=1, action="Isolate non-essential pathways across functional containment boundary", target="CN-901"
+                    ),
                     ActuationSpec(sequence=2, action="Alarm and transfer to protected gas cleanup lineup", target="OG-301"),
                 ],
                 basis=_basis(status, "Generated because source-term and off-gas management are explicit design requirements.", refs),
@@ -3281,21 +3467,69 @@ def _modes(scope: ScopeV1) -> tuple[list[ModeSpec], list[SequenceStep], list[Seq
         )
 
     startup_sequence = [
-        SequenceStep(step=1, action="Verify configuration-controlled baseline, system health, and required monitoring availability.", expected_confirmation="All required systems healthy; no blocking trip or interlock present."),
-        SequenceStep(step=2, action="Establish cover gas, off-gas, and containment alignment.", expected_confirmation="Headspace pressure stable; monitored release path available."),
-        SequenceStep(step=3, action="Heat salt-bearing equipment to the minimum molten-temperature window.", expected_confirmation="All required temperatures above minimum operating threshold."),
-        SequenceStep(step=4, action="Start secondary / intermediate circulation and establish heat sink readiness.", expected_confirmation="Secondary flow and sink duty available."),
-        SequenceStep(step=5, action="Start primary circulation and verify stable thermal-hydraulic response.", expected_confirmation="Primary flow, pressure, and temperature within startup bounds."),
-        SequenceStep(step=6, action="Enable startup nuclear instrumentation and approach criticality using reactivity controls.", expected_confirmation="Controlled power rise with required shutdown margin preserved."),
-        SequenceStep(step=7, action="Transfer to steady power or load-follow supervisory control.", expected_confirmation="Target load achieved with stable temperatures, flows, and chemistry."),
+        SequenceStep(
+            step=1,
+            action="Verify configuration-controlled baseline, system health, and required monitoring availability.",
+            expected_confirmation="All required systems healthy; no blocking trip or interlock present.",
+        ),
+        SequenceStep(
+            step=2,
+            action="Establish cover gas, off-gas, and containment alignment.",
+            expected_confirmation="Headspace pressure stable; monitored release path available.",
+        ),
+        SequenceStep(
+            step=3,
+            action="Heat salt-bearing equipment to the minimum molten-temperature window.",
+            expected_confirmation="All required temperatures above minimum operating threshold.",
+        ),
+        SequenceStep(
+            step=4,
+            action="Start secondary / intermediate circulation and establish heat sink readiness.",
+            expected_confirmation="Secondary flow and sink duty available.",
+        ),
+        SequenceStep(
+            step=5,
+            action="Start primary circulation and verify stable thermal-hydraulic response.",
+            expected_confirmation="Primary flow, pressure, and temperature within startup bounds.",
+        ),
+        SequenceStep(
+            step=6,
+            action="Enable startup nuclear instrumentation and approach criticality using reactivity controls.",
+            expected_confirmation="Controlled power rise with required shutdown margin preserved.",
+        ),
+        SequenceStep(
+            step=7,
+            action="Transfer to steady power or load-follow supervisory control.",
+            expected_confirmation="Target load achieved with stable temperatures, flows, and chemistry.",
+        ),
     ]
 
     shutdown_sequence = [
-        SequenceStep(step=1, action="Reduce demanded power and insert control elements to a shutdown condition.", expected_confirmation="Power approaches zero with negative reactivity established."),
-        SequenceStep(step=2, action="Maintain or increase heat removal while fuel / coolant temperatures decrease through controlled ranges.", expected_confirmation="Thermal gradients and flow remain within shutdown bounds."),
-        SequenceStep(step=3, action="For drain-capable architectures, transfer inventory to the protected drain receiver when required by the shutdown strategy.", expected_confirmation="Stable drained or retained shutdown inventory confirmed."),
-        SequenceStep(step=4, action="Maintain off-gas, containment, and radiation monitoring until inventories are stable.", expected_confirmation="No abnormal release path or pressure accumulation."),
-        SequenceStep(step=5, action="Transition to cold standby or maintenance under configuration control.", expected_confirmation="Plant in monitored safe state with documented final alignment."),
+        SequenceStep(
+            step=1,
+            action="Reduce demanded power and insert control elements to a shutdown condition.",
+            expected_confirmation="Power approaches zero with negative reactivity established.",
+        ),
+        SequenceStep(
+            step=2,
+            action="Maintain or increase heat removal while fuel / coolant temperatures decrease through controlled ranges.",
+            expected_confirmation="Thermal gradients and flow remain within shutdown bounds.",
+        ),
+        SequenceStep(
+            step=3,
+            action="For drain-capable architectures, transfer inventory to the protected drain receiver when required by the shutdown strategy.",
+            expected_confirmation="Stable drained or retained shutdown inventory confirmed.",
+        ),
+        SequenceStep(
+            step=4,
+            action="Maintain off-gas, containment, and radiation monitoring until inventories are stable.",
+            expected_confirmation="No abnormal release path or pressure accumulation.",
+        ),
+        SequenceStep(
+            step=5,
+            action="Transition to cold standby or maintenance under configuration control.",
+            expected_confirmation="Plant in monitored safe state with documented final alignment.",
+        ),
     ]
     return modes, startup_sequence, shutdown_sequence
 
@@ -3334,6 +3568,577 @@ def _simulation_defaults(scope: ScopeV1) -> SimulationDefaults:
     )
 
 
+# --------------------------------------------------------------------------- #
+# Topology completion (P6)
+#
+# The component generators above scale strongly with ``detail_level`` but the interface generators
+# barely scale at all. Measured against the default scope before this pass existed:
+#
+#   detail_level    components  interfaces  orphan components  other defects
+#   minimal                 17          10           7 (41 %)  none
+#   standard                55          12          44 (80 %)  L-300 -> OG-301 (never generated)
+#   detailed                92          17          76 (83 %)  same, plus duplicate tag L-400
+#   comprehensive          249          22         227 (91 %)  same, plus duplicate tag L-400
+#
+# An orphan component is invisible to anything that reasons over the graph, which is why 3D
+# interface rendering "skipped" connections, why the P&ID had to match components by tag prefix, and
+# why HAZOP node seeding could not be built at all. Rather than hand-write two hundred more
+# ``InterfaceSpec`` literals -- which would drift out of step with the component generators again --
+# the pass below *derives* the missing connectivity from each component's ``kind`` and ``system_id``.
+# It is deterministic: the same components in give the same interfaces out, every run.
+# --------------------------------------------------------------------------- #
+
+# Lower rank is a better candidate to be a system's spine: the component everything else in that
+# system hangs off. Equipment that holds or moves inventory outranks equipment that observes or
+# supports it.
+_SPINE_PRIORITY: dict[str, int] = {
+    "reactor_vessel": 0,
+    "containment": 1,
+    "drain_tank": 1,
+    "expansion_tank": 1,
+    "heat_exchanger": 1,
+    "power_block": 1,
+    "ultimate_heat_sink": 1,
+    "cover_gas_vessel": 1,
+    "offgas_holdup": 1,
+    "waste_storage": 1,
+    "moderator": 2,
+    "core_internals": 2,
+    "hx_component": 2,
+    "primary_pump": 3,
+    "secondary_pump": 3,
+    "offgas_compressor": 3,
+    "cooling_system": 3,
+    "service_water_system": 3,
+    "ventilation_system": 3,
+    "hvac_unit": 3,
+    "electrical_distribution": 3,
+    "control_room": 3,
+    "instrument_air_system": 3,
+    "diesel_generator": 3,
+    "ups_battery_bank": 3,
+    "fire_suppression": 3,
+    "fuel_feed": 3,
+    "chemistry_skid": 3,
+    "sampling_station": 3,
+    "decay_heat_remover": 3,
+    "shield_cooler": 3,
+    "freeze_plug": 4,
+    "piping": 5,
+    "pipe_segment": 5,
+    "isolation_valve": 6,
+    "control_valve": 6,
+    "drain_valve": 6,
+    "hepa_filter": 6,
+    "offgas_filter": 6,
+    "stack_release": 6,
+}
+_DEFAULT_SPINE_RANK = 9
+
+# Components that sit *in* a flow path, so completing them as a series chain off the spine is the
+# physically meaningful reading. Everything else is completed as a tap on the spine.
+_INLINE_KINDS = frozenset(
+    {
+        "control_valve",
+        "cooling_system",
+        "drain_valve",
+        "hepa_filter",
+        "hvac_unit",
+        "hx_component",
+        "isolation_valve",
+        "offgas_compressor",
+        "offgas_filter",
+        "pipe_segment",
+        "piping",
+        "primary_pump",
+        "pump_impeller",
+        "pump_seal",
+        "secondary_pump",
+        "shield_cooler",
+        "stack_release",
+    }
+)
+
+# Plant-level ordering used to chain otherwise disconnected systems into one graph. Ranked by
+# process position so the resulting backbone reads as a flow path rather than an arbitrary tree.
+_SYSTEM_FLOW_RANK: dict[str, int] = {
+    "reactor_core": 0,
+    "moderator_reflector": 1,
+    "reactivity_control": 2,
+    "primary_circulation": 3,
+    "primary_piping_valves": 4,
+    "primary_heat_exchangers": 5,
+    "intermediate_hx": 6,
+    "secondary_circulation": 7,
+    "secondary_piping_valves": 8,
+    "power_conversion": 9,
+    "auxiliary_heat_removal": 10,
+    "shield_cooling": 11,
+    "service_water": 12,
+    "freeze_plug_system": 13,
+    "drain_tanks": 14,
+    "cover_gas_supply": 15,
+    "offgas_covergas": 15,
+    "offgas_collection": 16,
+    "offgas_treatment": 17,
+    "offgas_disposal": 18,
+    "redox_control": 19,
+    "chemistry_redox": 19,
+    "salt_sampling": 20,
+    "fuel_addition": 21,
+    "radioactive_waste": 22,
+    "containment_structure": 23,
+    "containment_ventilation": 24,
+    "cell_hvac": 25,
+    "radiation_monitoring": 26,
+    "process_instrumentation": 27,
+    "control_system": 28,
+    "control_facilities": 29,
+    "normal_power": 30,
+    "emergency_power": 31,
+    "ups_system": 32,
+    "instrument_air": 33,
+    "fire_protection": 34,
+    "reactor_auxiliary": 35,
+}
+_DEFAULT_SYSTEM_RANK = 50
+
+
+def _spine_rank(component: ComponentSpec) -> int:
+    return _SPINE_PRIORITY.get(component.kind, _DEFAULT_SPINE_RANK)
+
+
+def _system_rank(system_id: str) -> int:
+    return _SYSTEM_FLOW_RANK.get(system_id, _DEFAULT_SYSTEM_RANK)
+
+
+def _tag_prefix(tag: str) -> str:
+    return tag.split("-", 1)[0] if "-" in tag else tag
+
+
+def _repair_dangling_interfaces(
+    components: list[ComponentSpec],
+    interfaces: list[InterfaceSpec],
+) -> tuple[list[InterfaceSpec], list[str]]:
+    """Retarget or drop interfaces whose endpoints name a component that was never generated.
+
+    The concrete case this was written for: ``_expanded_components`` emits ``L-300`` pointing at
+    ``OG-301``, but only ``_components`` (the ``minimal`` path) generates ``OG-301`` -- so every
+    expanded detail level shipped a reference to a component that does not exist. A substitute is
+    preferred over dropping the interface, because the *connection* is real even when the tag is
+    wrong: the endpoint moves to the best component in the same tag series, ranked as a spine.
+    """
+    by_tag = {component.tag: component for component in components}
+    kept: list[InterfaceSpec] = []
+    notes: list[str] = []
+
+    for original_interface in interfaces:
+        interface = original_interface
+        replacements: dict[str, str] = {}
+        unresolved: list[str] = []
+        for role, tag in (("source_tag", interface.source_tag), ("target_tag", interface.target_tag)):
+            if tag in by_tag:
+                continue
+            prefix = _tag_prefix(tag)
+            candidates = sorted(
+                (component for component in components if _tag_prefix(component.tag) == prefix),
+                key=lambda component: (_spine_rank(component), component.tag),
+            )
+            if candidates:
+                replacements[role] = candidates[0].tag
+            else:
+                unresolved.append(f"{role}={tag}")
+
+        if unresolved:
+            notes.append(
+                f"Interface {interface.tag} was dropped: {', '.join(unresolved)} names no component and no substitute "
+                f"exists in the same tag series."
+            )
+            continue
+        if replacements:
+            for role, substitute in sorted(replacements.items()):
+                notes.append(
+                    f"Interface {interface.tag} {role} retargeted from {getattr(interface, role)} "
+                    f"(never generated at this detail level) to {substitute}."
+                )
+            interface = interface.model_copy(update=replacements)
+        if interface.source_tag == interface.target_tag:
+            notes.append(f"Interface {interface.tag} was dropped: repairing its endpoints collapsed it to a self-loop.")
+            continue
+        kept.append(interface)
+
+    return kept, notes
+
+
+def _deduplicate_interface_tags(interfaces: list[InterfaceSpec]) -> tuple[list[InterfaceSpec], list[str]]:
+    """Renumber colliding interface tags so that the tag is a usable key.
+
+    ``_expanded_components`` emits ``L-400`` twice at the ``detailed`` and ``comprehensive`` levels.
+    A duplicate key silently makes one of the two interfaces unaddressable for anything that indexes
+    by tag, which is every renderer. The first occurrence keeps the tag; later ones move to the next
+    free number in the same series.
+
+    The renumbering is recorded on the interface's own :class:`BasisRecord`, not only in the returned
+    notes, so that the tag change is traceable from the interface a reader is holding. The basis
+    *status* is left alone: a renumbered interface is still exactly as well founded as it was, because
+    only its label changed.
+    """
+    seen: set[str] = set()
+    result: list[InterfaceSpec] = []
+    notes: list[str] = []
+    for interface in interfaces:
+        if interface.tag not in seen:
+            seen.add(interface.tag)
+            result.append(interface)
+            continue
+        prefix = _tag_prefix(interface.tag)
+        suffix = 9500
+        while f"{prefix}-{suffix}" in seen:
+            suffix += 1
+        new_tag = f"{prefix}-{suffix}"
+        seen.add(new_tag)
+        notes.append(
+            f"Interface tag {interface.tag} was emitted twice; the later occurrence ({interface.role}) was renumbered to {new_tag}."
+        )
+        result.append(
+            interface.model_copy(
+                update={
+                    "tag": new_tag,
+                    "basis": interface.basis.model_copy(
+                        update={
+                            "notes": (
+                                f"{interface.basis.notes} Renumbered from {interface.tag} by the topology completion "
+                                f"pass because that tag was emitted twice."
+                            ).strip()
+                        }
+                    ),
+                }
+            )
+        )
+    return result, notes
+
+
+def _islands(tags: set[str], interfaces: list[InterfaceSpec]) -> list[list[str]]:
+    """Weakly connected islands over ``tags``, largest first, deterministic within a size."""
+    adjacency: dict[str, set[str]] = {tag: set() for tag in tags}
+    for interface in interfaces:
+        if interface.source_tag in adjacency and interface.target_tag in adjacency:
+            adjacency[interface.source_tag].add(interface.target_tag)
+            adjacency[interface.target_tag].add(interface.source_tag)
+
+    unvisited = set(tags)
+    found: list[list[str]] = []
+    for start in sorted(tags):
+        if start not in unvisited:
+            continue
+        island: list[str] = []
+        queue = [start]
+        unvisited.discard(start)
+        while queue:
+            current = queue.pop()
+            island.append(current)
+            for neighbour in sorted(adjacency[current]):
+                if neighbour in unvisited:
+                    unvisited.discard(neighbour)
+                    queue.append(neighbour)
+        found.append(sorted(island))
+    return sorted(found, key=lambda island: (-len(island), island[0]))
+
+
+_PIPING_KINDS: frozenset[str] = frozenset({"piping", "pipe_segment"})
+
+
+def _primary_loop_chain(components: list[ComponentSpec], interfaces: list[InterfaceSpec]) -> list[str]:
+    """The canonical flow order of the primary salt loop, as component tags.
+
+    The order is ``vessel -> primary pump -> hot leg -> primary HX -> cold leg``, closing from the
+    last entry back to the vessel. That is the arrangement the minimal generator already produces
+    (``R-100 -> P-401 -> E-401 -> R-100``) and the MSRE arrangement it is modelled on, where the fuel
+    pump sits at the core outlet rather than in the cold leg.
+
+    Which piping run is the hot leg and which is the cold leg is read from the interfaces the
+    generator *did* emit: a primary pipe the vessel feeds is the hot leg, a primary pipe that feeds
+    the vessel is the cold leg. When the generator emitted neither, the two lowest-tagged primary
+    pipes are used in tag order, which for this generator's ``P-202``/``P-203`` numbering is the same
+    answer. Returns ``[]`` when there is no vessel or no primary heat exchanger to build a loop from.
+    """
+    in_primary = [component for component in components if component.system_id in PRIMARY_LOOP_SYSTEMS]
+
+    vessels = sorted(component.tag for component in components if component.kind == "reactor_vessel")
+    exchangers = sorted(component.tag for component in in_primary if component.kind in {"primary_hx", "heat_exchanger"})
+    if not vessels or not exchangers:
+        return []
+    vessel, exchanger = vessels[0], exchangers[0]
+
+    pumps = sorted(component.tag for component in in_primary if component.kind in {"primary_pump", "pump"})
+    pipes = sorted(component.tag for component in in_primary if component.kind in _PIPING_KINDS)
+
+    fed_by_vessel = {interface.target_tag for interface in interfaces if interface.source_tag == vessel}
+    feeding_vessel = {interface.source_tag for interface in interfaces if interface.target_tag == vessel}
+    hot = [tag for tag in pipes if tag in fed_by_vessel]
+    cold = [tag for tag in pipes if tag in feeding_vessel]
+    if not hot and not cold and len(pipes) >= 2:
+        hot, cold = [pipes[0]], [pipes[1]]
+    elif not hot and len(pipes) >= 1:
+        hot = [tag for tag in pipes if tag not in cold][:1]
+
+    # A tag may satisfy two roles on a degenerate variant; a repeated node is not a flow order.
+    ordered: list[str] = []
+    for tag in (vessel, *pumps[:1], *hot[:1], exchanger, *cold[:1]):
+        if tag not in ordered:
+            ordered.append(tag)
+    return ordered
+
+
+def _close_primary_loop(
+    components: list[ComponentSpec],
+    interfaces: list[InterfaceSpec],
+    basis_status: str,
+    next_tag: Callable[[], str],
+    refs: list[str] | None = None,
+) -> tuple[list[InterfaceSpec], list[str]]:
+    """Make the primary salt loop a closed directed cycle in the canonical flow order.
+
+    At every detail level above ``minimal`` the component generator emits the two vessel-side legs
+    (``R-100 -> P-202`` "primary hot leg" and ``P-203 -> R-100`` "primary cold leg") but never the two
+    heat-exchanger-side legs, so the primary loop is an open path and
+    :meth:`~msr_em.topology.PlantTopology.primary_loop_cycle` finds nothing. Without a cycle there is
+    no flow order, and without a flow order HAZOP node seeding cannot order the primary loop nodes.
+
+    For each consecutive pair in :func:`_primary_loop_chain` that has no direct interface, this either
+    *retargets* an existing short-circuit -- an interface from the same source to a later member of
+    the chain, which is what ``R-100 -> P-202`` becomes once a pump is known to sit between them -- or
+    adds a new interface. Retargeting is preferred because it preserves the generator's interface tag,
+    role and :class:`BasisRecord` instead of stranding it alongside a parallel derived edge.
+    """
+    chain = _primary_loop_chain(components, interfaces)
+    if len(chain) < 3:
+        return interfaces, []
+
+    by_tag = {component.tag: component for component in components}
+    position = {tag: index for index, tag in enumerate(chain)}
+    working = list(interfaces)
+    notes: list[str] = []
+    retargeted = 0
+    added = 0
+
+    for index, source in enumerate(chain):
+        target = chain[(index + 1) % len(chain)]
+        if any(item.source_tag == source and item.target_tag == target for item in working):
+            continue
+
+        short_circuit = next(
+            (
+                slot
+                for slot, item in enumerate(working)
+                if item.source_tag == source and item.target_tag in position and position[item.target_tag] > position[target]
+            ),
+            None,
+        )
+        if short_circuit is not None:
+            stale = working[short_circuit]
+            working[short_circuit] = stale.model_copy(
+                update={
+                    "target_tag": target,
+                    "basis": _basis(
+                        basis_status,
+                        (
+                            f"{stale.basis.notes} Retargeted by the primary-loop closure pass from "
+                            f"{stale.target_tag} to {target}, which sits between {source} and "
+                            f"{stale.target_tag} in the primary flow order."
+                        ).strip(),
+                        refs,
+                    ),
+                }
+            )
+            retargeted += 1
+            continue
+
+        carrier = by_tag[source]
+        working.append(
+            InterfaceSpec(
+                tag=next_tag(),
+                source_tag=source,
+                target_tag=target,
+                medium=carrier.fluid or by_tag[target].fluid or "primary salt",
+                role="primary salt loop flow path",
+                nominal_temperature_c=carrier.design_temperature_c or by_tag[target].design_temperature_c,
+                nominal_pressure_bar_g=carrier.design_pressure_bar_g or by_tag[target].design_pressure_bar_g,
+                radioactivity_class="radioactive",
+                basis=_basis(
+                    basis_status,
+                    (
+                        f"Derived by the primary-loop closure pass: {source} -> {target} is required for the "
+                        f"primary salt loop to be a closed cycle in flow order {' -> '.join(chain)}, and the "
+                        f"component generator emitted no interface for it."
+                    ),
+                    refs,
+                ),
+            )
+        )
+        added += 1
+
+    if retargeted or added:
+        notes.append(
+            f"Primary-loop closure derived {added} interface(s) and retargeted {retargeted} to close the primary "
+            f"salt loop in flow order {' -> '.join(chain)} -> {chain[0]}. The ordering places the fuel pump at the "
+            f"core outlet, following the MSRE arrangement; it is a generated estimate, not a source-based routing."
+        )
+    return working, notes
+
+
+def _complete_topology(
+    components: list[ComponentSpec],
+    interfaces: list[InterfaceSpec],
+    basis_status: str,
+    refs: list[str] | None = None,
+) -> tuple[list[InterfaceSpec], list[str]]:
+    """Derive the interfaces the component generators did not emit.
+
+    Three passes, each documented at its own definition:
+
+    1. repair endpoints naming components that were never generated,
+    2. renumber duplicate interface tags,
+    3. close the primary salt loop into a directed cycle in flow order,
+    4. connect every unconnected component -- first within its system, then across systems -- so the
+       graph is a single weakly connected whole with no orphans.
+
+    Returns the completed interface list and assumptions describing what was derived, which the
+    caller appends to ``PlantDesignPackage.design_assumptions``. A derived connection *is* an
+    assumption about the plant, and recording it is the difference between synthesis and invention.
+    """
+    working, notes = _repair_dangling_interfaces(components, interfaces)
+    working, dedupe_notes = _deduplicate_interface_tags(working)
+    notes.extend(dedupe_notes)
+
+    used_tags = {interface.tag for interface in working}
+    counter = 9001
+
+    def _next_tag() -> str:
+        nonlocal counter
+        while f"L-{counter}" in used_tags:
+            counter += 1
+        tag = f"L-{counter}"
+        used_tags.add(tag)
+        counter += 1
+        return tag
+
+    working, loop_notes = _close_primary_loop(components, working, basis_status, _next_tag, refs)
+    notes.extend(loop_notes)
+
+    all_tags = {component.tag for component in components}
+    by_tag = {component.tag: component for component in components}
+    connected: set[str] = set()
+    for interface in working:
+        connected.add(interface.source_tag)
+        connected.add(interface.target_tag)
+
+    def _connect(source: ComponentSpec, target: ComponentSpec, role: str, note: str) -> None:
+        # The target's own fluid always wins. Falling back to the *source's* fluid is only defensible
+        # when both ends sit in the same system, because then the connection is a tap off a shared
+        # spine and the spine's inventory really does reach it. Across a system boundary the fallback
+        # asserted a material path that does not exist: the plant-backbone pass connects R-100 to each
+        # disconnected system's entry point, so EL-901 (electrical distribution) was emitted with
+        # medium="flibe" and every downstream consumer -- HAZOP medium classification, P&ID line
+        # styling, radioactivity class -- then asked freeze and composition questions about a
+        # switchgear feed. Salt does not flow to an electrical room.
+        same_system = source.system_id == target.system_id
+        carrier_fluid = target.fluid or (source.fluid if same_system else None)
+        working.append(
+            InterfaceSpec(
+                tag=_next_tag(),
+                source_tag=source.tag,
+                target_tag=target.tag,
+                medium=carrier_fluid or "mechanical / signal connection",
+                role=role,
+                nominal_temperature_c=target.design_temperature_c or source.design_temperature_c,
+                nominal_pressure_bar_g=target.design_pressure_bar_g or source.design_pressure_bar_g,
+                radioactivity_class="radioactive" if "fuel" in (carrier_fluid or "").lower() else "clean",
+                basis=_basis(basis_status, note, refs),
+            )
+        )
+        connected.add(source.tag)
+        connected.add(target.tag)
+
+    # -- pass 3a: connect within each system, off that system's spine ------- #
+    systems: dict[str, list[ComponentSpec]] = {}
+    for component in components:
+        systems.setdefault(component.system_id, []).append(component)
+
+    derived_in_system = 0
+    for system_id in sorted(systems):
+        members = sorted(systems[system_id], key=lambda component: (_spine_rank(component), component.tag))
+        spine = members[0]
+        inline = [component for component in members[1:] if component.kind in _INLINE_KINDS]
+        taps = [component for component in members[1:] if component.kind not in _INLINE_KINDS]
+
+        previous = spine
+        for component in inline:
+            if component.tag not in connected:
+                _connect(
+                    previous,
+                    component,
+                    role=f"in-line service path within {system_id}",
+                    note=(
+                        f"Derived by the topology completion pass: {component.tag} ({component.kind}) sits in the "
+                        f"{system_id} flow path and the component generator emitted no interface for it."
+                    ),
+                )
+                derived_in_system += 1
+            previous = component
+
+        for component in taps:
+            if component.tag not in connected:
+                _connect(
+                    spine,
+                    component,
+                    role=f"tap / support connection to {spine.tag}",
+                    note=(
+                        f"Derived by the topology completion pass: {component.tag} ({component.kind}) attaches to the "
+                        f"{system_id} spine {spine.tag} and the component generator emitted no interface for it."
+                    ),
+                )
+                derived_in_system += 1
+
+    # -- pass 3b: chain the remaining islands into one connected graph ------ #
+    islands = _islands(all_tags, working)
+    derived_across_systems = 0
+    if len(islands) > 1:
+        anchor_island = next(
+            (island for island in islands if any(by_tag[tag].kind == "reactor_vessel" for tag in island)),
+            islands[0],
+        )
+        anchor = by_tag[
+            min(
+                anchor_island,
+                key=lambda tag: (_spine_rank(by_tag[tag]), _system_rank(by_tag[tag].system_id), tag),
+            )
+        ]
+        for island in islands:
+            if island is anchor_island:
+                continue
+            entry = by_tag[min(island, key=lambda tag: (_system_rank(by_tag[tag].system_id), _spine_rank(by_tag[tag]), tag))]
+            _connect(
+                anchor,
+                entry,
+                role=f"plant backbone connection to {entry.system_id}",
+                note=(
+                    f"Derived by the topology completion pass: system {entry.system_id} was generated as a "
+                    f"disconnected island of {len(island)} component(s); {entry.tag} is its process entry point."
+                ),
+            )
+            derived_across_systems += 1
+
+    if derived_in_system or derived_across_systems:
+        notes.append(
+            f"Topology completion derived {derived_in_system + derived_across_systems} interface(s) that the component "
+            f"generators did not emit ({derived_in_system} within systems, {derived_across_systems} joining disconnected "
+            f"systems). Each is a generated estimate of connectivity implied by component kind and system membership, "
+            f"not a source-based routing."
+        )
+    return working, notes
+
+
 def synthesize_design(scope: ScopeV1, detail_level: str = "minimal") -> PlantDesignPackage:
     """
     Synthesize a complete plant design package from Step 1 scope.
@@ -3361,6 +4166,14 @@ def synthesize_design(scope: ScopeV1, detail_level: str = "minimal") -> PlantDes
         # Expanded functions for higher detail levels
         systems = _expanded_systems(scope, source_based, detail_level)
         components, interfaces, assumptions = _expanded_components(scope, detail_level)
+
+    # The component generators above emit components far faster than they emit interfaces: before
+    # this pass the comprehensive scope produced 249 components against 22 interfaces, leaving 91 %
+    # of components unreachable from the graph and one interface endpoint ('OG-301') naming a
+    # component that was never generated. _complete_topology repairs the endpoints and derives the
+    # missing connectivity, recording every derived connection as a design assumption.
+    interfaces, topology_assumptions = _complete_topology(components, interfaces, "generated_estimate")
+    assumptions = [*assumptions, *topology_assumptions]
 
     instruments = _instruments(scope, defaults)
     control_loops, trips, control_narrative = _controls(scope, defaults)

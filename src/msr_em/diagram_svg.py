@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from html import escape
 
-from .models import ComponentSpec, ControlLoopSpec, InstrumentSpec, InterfaceSpec, PlantDesignPackage, TripSpec
-
+from .models import ComponentSpec, InterfaceSpec, PlantDesignPackage
 
 SVG_HEADER = '<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" id="diagram-svg">'
 SVG_FOOTER = "</svg>"
@@ -12,6 +11,7 @@ SVG_FOOTER = "</svg>"
 # ============================================================================
 # ANSI/ISA 5.1-2024 Standard Symbol Functions
 # ============================================================================
+
 
 def _isa_instrument_balloon(x: float, y: float, tag: str, field_mounted: bool = True) -> str:
     """
@@ -27,10 +27,10 @@ def _isa_instrument_balloon(x: float, y: float, tag: str, field_mounted: bool = 
 
     # Horizontal line for control room mounted
     if not field_mounted:
-        parts.append(f'<line x1="{x-radius}" y1="{y}" x2="{x+radius}" y2="{y}" stroke="#1e293b" stroke-width="2"/>')
+        parts.append(f'<line x1="{x - radius}" y1="{y}" x2="{x + radius}" y2="{y}" stroke="#1e293b" stroke-width="2"/>')
 
     # Tag text
-    parts.append(f'<text x="{x}" y="{y+6}" font-size="14" font-weight="600" text-anchor="middle" fill="#1e293b">{escape(tag)}</text>')
+    parts.append(f'<text x="{x}" y="{y + 6}" font-size="14" font-weight="600" text-anchor="middle" fill="#1e293b">{escape(tag)}</text>')
 
     return "".join(parts)
 
@@ -67,32 +67,42 @@ def _isa_valve(x: float, y: float, valve_type: str = "globe", size: float = 30, 
         # Globe/control valve: triangle in circle
         parts.append(f'<g transform="translate({x},{y}) rotate({rotation})">')
         parts.append(f'<circle cx="0" cy="0" r="{half}" fill="white" stroke="#1e293b" stroke-width="2"/>')
-        parts.append(f'<polygon points="0,-{half*0.6} -{half*0.5},{half*0.4} {half*0.5},{half*0.4}" fill="white" stroke="#1e293b" stroke-width="2"/>')
+        parts.append(
+            f'<polygon points="0,-{half * 0.6} -{half * 0.5},{half * 0.4} {half * 0.5},{half * 0.4}" fill="white" stroke="#1e293b" stroke-width="2"/>'
+        )
         # Actuator stem (for control valve)
-        parts.append(f'<line x1="0" y1="-{half}" x2="0" y2="-{half*1.8}" stroke="#1e293b" stroke-width="2"/>')
-        parts.append(f'<rect x="-{half*0.4}" y="-{half*2.2}" width="{half*0.8}" height="{half*0.8}" fill="white" stroke="#1e293b" stroke-width="2"/>')
-        parts.append('</g>')
+        parts.append(f'<line x1="0" y1="-{half}" x2="0" y2="-{half * 1.8}" stroke="#1e293b" stroke-width="2"/>')
+        parts.append(
+            f'<rect x="-{half * 0.4}" y="-{half * 2.2}" width="{half * 0.8}" height="{half * 0.8}" fill="white" stroke="#1e293b" stroke-width="2"/>'
+        )
+        parts.append("</g>")
     elif valve_type == "gate":
         # Gate valve: rectangle with diagonal
         parts.append(f'<g transform="translate({x},{y}) rotate({rotation})">')
-        parts.append(f'<rect x="-{half*0.6}" y="-{half*0.8}" width="{half*1.2}" height="{half*1.6}" fill="white" stroke="#1e293b" stroke-width="2"/>')
-        parts.append(f'<line x1="-{half*0.6}" y1="-{half*0.8}" x2="{half*0.6}" y2="{half*0.8}" stroke="#1e293b" stroke-width="2"/>')
-        parts.append('</g>')
+        parts.append(
+            f'<rect x="-{half * 0.6}" y="-{half * 0.8}" width="{half * 1.2}" height="{half * 1.6}" fill="white" stroke="#1e293b" stroke-width="2"/>'
+        )
+        parts.append(f'<line x1="-{half * 0.6}" y1="-{half * 0.8}" x2="{half * 0.6}" y2="{half * 0.8}" stroke="#1e293b" stroke-width="2"/>')
+        parts.append("</g>")
     elif valve_type == "check":
         # Check valve: triangle with vertical line
         parts.append(f'<g transform="translate({x},{y}) rotate({rotation})">')
-        parts.append(f'<polygon points="0,-{half*0.7} -{half*0.6},{half*0.7} {half*0.6},{half*0.7}" fill="white" stroke="#1e293b" stroke-width="2"/>')
-        parts.append(f'<line x1="{half*0.8}" y1="-{half*0.7}" x2="{half*0.8}" y2="{half*0.7}" stroke="#1e293b" stroke-width="2.5"/>')
-        parts.append('</g>')
+        parts.append(
+            f'<polygon points="0,-{half * 0.7} -{half * 0.6},{half * 0.7} {half * 0.6},{half * 0.7}" fill="white" stroke="#1e293b" stroke-width="2"/>'
+        )
+        parts.append(
+            f'<line x1="{half * 0.8}" y1="-{half * 0.7}" x2="{half * 0.8}" y2="{half * 0.7}" stroke="#1e293b" stroke-width="2.5"/>'
+        )
+        parts.append("</g>")
     elif valve_type == "safety" or valve_type == "relief":
         # Safety/relief valve: circle with spring
         parts.append(f'<g transform="translate({x},{y}) rotate({rotation})">')
         parts.append(f'<circle cx="0" cy="0" r="{half}" fill="white" stroke="#1e293b" stroke-width="2"/>')
         # Spring symbol
         for i in range(4):
-            y_pos = -half*1.2 - i*half*0.15
-            parts.append(f'<line x1="-{half*0.3}" y1="{y_pos}" x2="{half*0.3}" y2="{y_pos}" stroke="#1e293b" stroke-width="1.5"/>')
-        parts.append('</g>')
+            y_pos = -half * 1.2 - i * half * 0.15
+            parts.append(f'<line x1="-{half * 0.3}" y1="{y_pos}" x2="{half * 0.3}" y2="{y_pos}" stroke="#1e293b" stroke-width="1.5"/>')
+        parts.append("</g>")
 
     return "".join(parts)
 
@@ -107,7 +117,7 @@ def _isa_pump(x: float, y: float, size: float = 40) -> str:
 
     # Impeller blades
     for i in range(4):
-        angle = i * 90
+        i * 90
         x1 = x + radius * 0.3 * (1 if i % 2 == 0 else -1)
         y1 = y + radius * 0.3 * (1 if i < 2 else -1)
         x2 = x + radius * 0.7 * (1 if i % 2 == 0 else -1)
@@ -117,8 +127,12 @@ def _isa_pump(x: float, y: float, size: float = 40) -> str:
     # Motor box above
     motor_width = size * 0.6
     motor_height = size * 0.4
-    parts.append(f'<rect x="{x-motor_width/2}" y="{y-radius-motor_height-5}" width="{motor_width}" height="{motor_height}" fill="white" stroke="#1e293b" stroke-width="2"/>')
-    parts.append(f'<text x="{x}" y="{y-radius-motor_height/2}" font-size="10" font-weight="600" text-anchor="middle" fill="#1e293b">M</text>')
+    parts.append(
+        f'<rect x="{x - motor_width / 2}" y="{y - radius - motor_height - 5}" width="{motor_width}" height="{motor_height}" fill="white" stroke="#1e293b" stroke-width="2"/>'
+    )
+    parts.append(
+        f'<text x="{x}" y="{y - radius - motor_height / 2}" font-size="10" font-weight="600" text-anchor="middle" fill="#1e293b">M</text>'
+    )
 
     return "".join(parts)
 
@@ -133,17 +147,25 @@ def _isa_heat_exchanger(x: float, y: float, width: float = 60, height: float = 8
     # Tube bundle (horizontal lines)
     for i in range(5):
         y_pos = y + height * 0.2 + i * height * 0.15
-        parts.append(f'<line x1="{x+5}" y1="{y_pos}" x2="{x+width-5}" y2="{y_pos}" stroke="#1e293b" stroke-width="1"/>')
+        parts.append(f'<line x1="{x + 5}" y1="{y_pos}" x2="{x + width - 5}" y2="{y_pos}" stroke="#1e293b" stroke-width="1"/>')
 
     # Nozzles
     nozzle_size = 8
     # Top inlet
-    parts.append(f'<rect x="{x+width/2-nozzle_size/2}" y="{y-nozzle_size}" width="{nozzle_size}" height="{nozzle_size}" fill="white" stroke="#1e293b" stroke-width="2"/>')
+    parts.append(
+        f'<rect x="{x + width / 2 - nozzle_size / 2}" y="{y - nozzle_size}" width="{nozzle_size}" height="{nozzle_size}" fill="white" stroke="#1e293b" stroke-width="2"/>'
+    )
     # Bottom outlet
-    parts.append(f'<rect x="{x+width/2-nozzle_size/2}" y="{y+height}" width="{nozzle_size}" height="{nozzle_size}" fill="white" stroke="#1e293b" stroke-width="2"/>')
+    parts.append(
+        f'<rect x="{x + width / 2 - nozzle_size / 2}" y="{y + height}" width="{nozzle_size}" height="{nozzle_size}" fill="white" stroke="#1e293b" stroke-width="2"/>'
+    )
     # Side inlet/outlet
-    parts.append(f'<rect x="{x-nozzle_size}" y="{y+height*0.3}" width="{nozzle_size}" height="{nozzle_size}" fill="white" stroke="#1e293b" stroke-width="2"/>')
-    parts.append(f'<rect x="{x+width}" y="{y+height*0.7}" width="{nozzle_size}" height="{nozzle_size}" fill="white" stroke="#1e293b" stroke-width="2"/>')
+    parts.append(
+        f'<rect x="{x - nozzle_size}" y="{y + height * 0.3}" width="{nozzle_size}" height="{nozzle_size}" fill="white" stroke="#1e293b" stroke-width="2"/>'
+    )
+    parts.append(
+        f'<rect x="{x + width}" y="{y + height * 0.7}" width="{nozzle_size}" height="{nozzle_size}" fill="white" stroke="#1e293b" stroke-width="2"/>'
+    )
 
     return "".join(parts)
 
@@ -156,16 +178,25 @@ def _isa_vessel(x: float, y: float, width: float = 60, height: float = 100, has_
     parts.append(f'<rect x="{x}" y="{y}" width="{width}" height="{height}" fill="white" stroke="#1e293b" stroke-width="2.5" rx="8"/>')
 
     # Elliptical heads
-    parts.append(f'<ellipse cx="{x+width/2}" cy="{y}" rx="{width/2}" ry="{width/4}" fill="white" stroke="#1e293b" stroke-width="2.5"/>')
-    parts.append(f'<ellipse cx="{x+width/2}" cy="{y+height}" rx="{width/2}" ry="{width/4}" fill="white" stroke="#1e293b" stroke-width="2.5"/>')
+    parts.append(
+        f'<ellipse cx="{x + width / 2}" cy="{y}" rx="{width / 2}" ry="{width / 4}" fill="white" stroke="#1e293b" stroke-width="2.5"/>'
+    )
+    parts.append(
+        f'<ellipse cx="{x + width / 2}" cy="{y + height}" rx="{width / 2}" ry="{width / 4}" fill="white" stroke="#1e293b" stroke-width="2.5"/>'
+    )
 
     # Support legs
     if has_legs:
         leg_height = height * 0.15
-        parts.append(f'<line x1="{x+width*0.2}" y1="{y+height}" x2="{x+width*0.15}" y2="{y+height+leg_height}" stroke="#1e293b" stroke-width="3"/>')
-        parts.append(f'<line x1="{x+width*0.8}" y1="{y+height}" x2="{x+width*0.85}" y2="{y+height+leg_height}" stroke="#1e293b" stroke-width="3"/>')
+        parts.append(
+            f'<line x1="{x + width * 0.2}" y1="{y + height}" x2="{x + width * 0.15}" y2="{y + height + leg_height}" stroke="#1e293b" stroke-width="3"/>'
+        )
+        parts.append(
+            f'<line x1="{x + width * 0.8}" y1="{y + height}" x2="{x + width * 0.85}" y2="{y + height + leg_height}" stroke="#1e293b" stroke-width="3"/>'
+        )
 
     return "".join(parts)
+
 
 # Comprehensive system color mapping for all detail levels
 _SYSTEM_COLORS = {
@@ -176,7 +207,6 @@ _SYSTEM_COLORS = {
     "reactivity_control": "#1e40af",
     "control_rods": "#1e3a8a",
     "reactor_auxiliary": "#1e3a8a",
-
     # Primary heat transport
     "primary_circulation": "#0ea5e9",
     "primary_heat_exchange": "#22c55e",
@@ -185,20 +215,17 @@ _SYSTEM_COLORS = {
     "primary_heating": "#0891b2",
     "primary_pressure_control": "#0e7490",
     "primary_piping_valves": "#155e75",
-
     # Secondary/intermediate
     "secondary_circulation": "#eab308",
     "secondary_or_intermediate": "#facc15",
     "intermediate_hx": "#fde047",
     "secondary_heating_pressure": "#ca8a04",
-
     # Shutdown and drain
     "drain_system": "#a855f7",
     "shutdown_drain": "#a855f7",
     "freeze_plug_system": "#c084fc",
     "drain_tanks": "#e9d5ff",
     "drain_transfer": "#9333ea",
-
     # Off-gas and cover gas
     "offgas_treatment": "#84cc16",
     "cover_gas": "#10b981",
@@ -206,7 +233,6 @@ _SYSTEM_COLORS = {
     "cover_gas_supply": "#22c55e",
     "offgas_collection": "#4ade80",
     "offgas_disposal": "#86efac",
-
     # Chemistry and fuel handling
     "fuel_addition": "#f59e0b",
     "fuel_handling": "#fb923c",
@@ -218,12 +244,10 @@ _SYSTEM_COLORS = {
     "salt_sampling": "#fbbf24",
     "redox_control": "#fcd34d",
     "corrosion_monitoring": "#fde68a",
-
     # Power conversion and heat sink
     "power_conversion": "#f97316",
     "ultimate_heat_sink": "#ef4444",
     "decay_heat_removal": "#ec4899",
-
     # Containment and auxiliary
     "containment": "#16a34a",
     "containment_auxiliary": "#16a34a",
@@ -232,7 +256,6 @@ _SYSTEM_COLORS = {
     "auxiliary_heat_removal": "#15803d",
     "shield_cooling": "#166534",
     "cell_hvac": "#86efac",
-
     # Instrumentation and control
     "instrumentation_control": "#6366f1",
     "instrumentation_controls": "#6366f1",
@@ -242,7 +265,6 @@ _SYSTEM_COLORS = {
     "protection_system": "#4338ca",
     "radiation_monitoring": "#c7d2fe",
     "radiation_protection": "#f43f5e",
-
     # Electrical systems
     "electrical_systems": "#8b5cf6",
     "electrical_power": "#8b5cf6",
@@ -250,7 +272,6 @@ _SYSTEM_COLORS = {
     "emergency_power": "#c4b5fd",
     "ups_system": "#7c3aed",
     "grounding_lightning": "#6d28d9",
-
     # Balance of plant
     "service_water": "#0ea5e9",
     "instrument_air": "#38bdf8",
@@ -728,7 +749,7 @@ def _truncate_text(text: str, max_length: int = 35) -> str:
     """Truncate text with ellipsis if too long."""
     if len(text) <= max_length:
         return text
-    return text[:max_length - 3] + "..."
+    return text[: max_length - 3] + "..."
 
 
 def _wrap_text(text: str, max_chars_per_line: int = 30) -> list[str]:
@@ -758,11 +779,11 @@ def _wrap_text(text: str, max_chars_per_line: int = 30) -> list[str]:
             else:
                 # Single word is too long, break it up
                 if word_length > max_chars_per_line:
-                    lines.append(word[:max_chars_per_line - 1] + "-")
+                    lines.append(word[: max_chars_per_line - 1] + "-")
                     # Continue with remainder
-                    remainder = word[max_chars_per_line - 1:]
+                    remainder = word[max_chars_per_line - 1 :]
                     if len(remainder) > max_chars_per_line:
-                        lines.append(remainder[:max_chars_per_line - 3] + "...")
+                        lines.append(remainder[: max_chars_per_line - 3] + "...")
                     else:
                         current_line = [remainder]
                         current_length = len(remainder)
@@ -794,7 +815,7 @@ def _rect(x: float, y: float, w: float, h: float, label: str, sublabel: str = ""
 
     # Main label with better positioning
     parts.append(
-        f'<text x="{x + w/2}" y="{y + 24}" font-size="16" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">{escape(wrapped_label)}</text>'
+        f'<text x="{x + w / 2}" y="{y + 24}" font-size="16" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">{escape(wrapped_label)}</text>'
     )
 
     if sublabel:
@@ -815,7 +836,7 @@ def _rect(x: float, y: float, w: float, h: float, label: str, sublabel: str = ""
         for idx, line in enumerate(sublabel_lines, start=1):
             y_pos = y + 24 + idx * line_height
             parts.append(
-                f'<text x="{x + w/2}" y="{y_pos}" font-size="13" text-anchor="middle" font-family="Arial, sans-serif" fill="#475569">{escape(line)}</text>'
+                f'<text x="{x + w / 2}" y="{y_pos}" font-size="13" text-anchor="middle" font-family="Arial, sans-serif" fill="#475569">{escape(line)}</text>'
             )
 
     return "".join(parts)
@@ -825,11 +846,13 @@ def _circle(x: float, y: float, r: float, label: str, fill: str = "#ffffff") -> 
     """Draw a circle with centered text label."""
     return (
         f'<circle cx="{x}" cy="{y}" r="{r}" fill="{fill}" stroke="#334155" stroke-width="2.5"/>'
-        f'<text x="{x}" y="{y+5}" font-size="12" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">{escape(label)}</text>'
+        f'<text x="{x}" y="{y + 5}" font-size="12" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">{escape(label)}</text>'
     )
 
 
-def _arrow(x1: float, y1: float, x2: float, y2: float, label: str = "", color: str = "#1d4ed8", curved: bool = False, curve_offset: float = 0) -> str:
+def _arrow(
+    x1: float, y1: float, x2: float, y2: float, label: str = "", color: str = "#1d4ed8", curved: bool = False, curve_offset: float = 0
+) -> str:
     """
     Draw an arrow with optional label and curvature.
     Uses bezier curves for better routing and label backgrounds for readability.
@@ -852,7 +875,7 @@ def _arrow(x1: float, y1: float, x2: float, y2: float, label: str = "", color: s
         # Perpendicular offset
         dx = x2 - x1
         dy = y2 - y1
-        length = math.sqrt(dx*dx + dy*dy)
+        length = math.sqrt(dx * dx + dy * dy)
         if length > 0:
             norm_dx = -dy / length
             norm_dy = dx / length
@@ -880,7 +903,7 @@ def _arrow(x1: float, y1: float, x2: float, y2: float, label: str = "", color: s
     text_width = len(label_text) * 6.5
     padding = 8
 
-    background = f'<rect x="{label_x - text_width/2 - padding}" y="{label_y - 14}" width="{text_width + 2*padding}" height="22" rx="4" ry="4" fill="rgba(255, 255, 255, 0.95)" stroke="{color}" stroke-width="1.5" opacity="0.95"/>'
+    background = f'<rect x="{label_x - text_width / 2 - padding}" y="{label_y - 14}" width="{text_width + 2 * padding}" height="22" rx="4" ry="4" fill="rgba(255, 255, 255, 0.95)" stroke="{color}" stroke-width="1.5" opacity="0.95"/>'
 
     text = f'<text x="{label_x}" y="{label_y}" font-size="12" text-anchor="middle" font-family="Arial, sans-serif" font-weight="600" fill="{color}">{escape(label_text)}</text>'
 
@@ -990,11 +1013,12 @@ def render_pfd_svg(package: PlantDesignPackage) -> str:
 
     # Use robust component selection by tag prefix and kind
     reactor = _select_component(components, "reactor_vessel") or components[0]
-    primary_pump = (_select_component_by_tag_prefix(components, "P-2") or
-                    _select_component_multi(components, "primary_pump", "pump"))
-    primary_hx = (_select_component_by_tag_prefix(components, "E-2") or
-                  _select_component_by_tag_prefix(components, "E-4") or
-                  _select_component_multi(components, "primary_hx", "heat_exchanger"))
+    primary_pump = _select_component_by_tag_prefix(components, "P-2") or _select_component_multi(components, "primary_pump", "pump")
+    primary_hx = (
+        _select_component_by_tag_prefix(components, "E-2")
+        or _select_component_by_tag_prefix(components, "E-4")
+        or _select_component_multi(components, "primary_hx", "heat_exchanger")
+    )
     drain = _select_component_by_tag_prefix(components, "D-") or _select_component(components, "drain_tank")
 
     # Off-gas system chain
@@ -1006,8 +1030,7 @@ def render_pfd_svg(package: PlantDesignPackage) -> str:
     # Cover gas
     cover_gas = _select_component_by_tag_prefix(components, "V-") or _select_component(components, "cover_gas_vessel")
 
-    secondary_pump = (_select_component_by_tag_prefix(components, "P-6") or
-                      _select_component_multi(components, "secondary_pump", "pump"))
+    secondary_pump = _select_component_by_tag_prefix(components, "P-6") or _select_component_multi(components, "secondary_pump", "pump")
     power_block = _select_component_by_tag_prefix(components, "PB-") or _select_component(components, "power_block")
     sink = _select_component_by_tag_prefix(components, "UHS-") or _select_component(components, "ultimate_heat_sink")
 
@@ -1018,8 +1041,9 @@ def render_pfd_svg(package: PlantDesignPackage) -> str:
     chemistry_sampling = _select_component_by_tag_prefix(components, "CS-")
     redox_control = _select_component_by_tag_prefix(components, "RC-")
 
-    fuel_handling = (_select_component_by_tag_prefix(components, "F-") or
-                     _select_component_multi(components, "fuel_feed", "fuel_storage", "fuel_addition"))
+    fuel_handling = _select_component_by_tag_prefix(components, "F-") or _select_component_multi(
+        components, "fuel_feed", "fuel_storage", "fuel_addition"
+    )
 
     # Track which components we've already rendered in the main diagram
     rendered_tags = {reactor.tag}
@@ -1057,7 +1081,7 @@ def render_pfd_svg(package: PlantDesignPackage) -> str:
     # Get all additional components not in main diagram
     additional_components = [comp for comp in components if comp.tag not in rendered_tags]
 
-    interface_map = {(it.source_tag, it.target_tag): it for it in package.interfaces}
+    {(it.source_tag, it.target_tag): it for it in package.interfaces}
 
     # Larger canvas to accommodate all components
     base_height = 820
@@ -1084,13 +1108,19 @@ def render_pfd_svg(package: PlantDesignPackage) -> str:
 
     # Background and title
     bg_height = height - 30
-    parts.append(f'<rect x="15" y="15" width="1370" height="{bg_height}" rx="24" ry="24" fill="#ffffff" stroke="#cbd5e1" stroke-width="3"/>')
-    parts.append('<text x="50" y="55" font-size="28" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">MSR Process Flow Diagram - All Systems</text>')
+    parts.append(
+        f'<rect x="15" y="15" width="1370" height="{bg_height}" rx="24" ry="24" fill="#ffffff" stroke="#cbd5e1" stroke-width="3"/>'
+    )
+    parts.append(
+        '<text x="50" y="55" font-size="28" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">MSR Process Flow Diagram - All Systems</text>'
+    )
     summary_text = _truncate_text(package.architecture_summary, 130)
     parts.append(f'<text x="50" y="82" font-size="14" font-family="Arial, sans-serif" fill="#475569">{escape(summary_text)}</text>')
 
     # Add component count info
-    parts.append(f'<text x="50" y="105" font-size="12" font-family="Arial, sans-serif" fill="#64748b">Total components: {len(components)} | Interfaces: {len(package.interfaces)} | Systems: {len(package.systems)}</text>')
+    parts.append(
+        f'<text x="50" y="105" font-size="12" font-family="Arial, sans-serif" fill="#64748b">Total components: {len(components)} | Interfaces: {len(package.interfaces)} | Systems: {len(package.systems)}</text>'
+    )
 
     # ========================================================================
     # PRIMARY FLOW COMPONENTS
@@ -1175,7 +1205,18 @@ def render_pfd_svg(package: PlantDesignPackage) -> str:
 
         # Return path with curve to avoid overlap
         ref_back = _find_interface_path(package.interfaces, primary_hx.tag, reactor.tag)
-        parts.append(_arrow(780, 380, 495, 380, _interface_label(ref_back) if ref_back else "FLiBe cool | 550°C", "#1d4ed8", curved=True, curve_offset=-25))
+        parts.append(
+            _arrow(
+                780,
+                380,
+                495,
+                380,
+                _interface_label(ref_back) if ref_back else "FLiBe cool | 550°C",
+                "#1d4ed8",
+                curved=True,
+                curve_offset=-25,
+            )
+        )
 
     # Secondary loop flow
     if secondary_pump and primary_hx:
@@ -1208,7 +1249,9 @@ def render_pfd_svg(package: PlantDesignPackage) -> str:
     # Off-gas system chain
     if offgas_holdup:
         ref = _find_interface_path(package.interfaces, reactor.tag, offgas_holdup.tag)
-        parts.append(_arrow(398, 245, 580, 150, _interface_label(ref) if ref else "Off-gas | Xe/Kr", "#84cc16", curved=True, curve_offset=15))
+        parts.append(
+            _arrow(398, 245, 580, 150, _interface_label(ref) if ref else "Off-gas | Xe/Kr", "#84cc16", curved=True, curve_offset=15)
+        )
 
     if offgas_compressor and offgas_holdup:
         ref = _find_interface_path(package.interfaces, offgas_holdup.tag, offgas_compressor.tag)
@@ -1225,7 +1268,9 @@ def render_pfd_svg(package: PlantDesignPackage) -> str:
     # Auxiliary heat removal connections
     if aux_heat_removal:
         ref = _find_interface_path(package.interfaces, reactor.tag, aux_heat_removal.tag, max_hops=4)
-        parts.append(_arrow(495, 320, 1050, 378, _interface_label(ref) if ref else "Passive DHR | salt", "#f97316", curved=True, curve_offset=30))
+        parts.append(
+            _arrow(495, 320, 1050, 378, _interface_label(ref) if ref else "Passive DHR | salt", "#f97316", curved=True, curve_offset=30)
+        )
 
     if aux_heat_removal and sink:
         ref = _find_interface_path(package.interfaces, aux_heat_removal.tag, sink.tag, max_hops=4)
@@ -1274,12 +1319,18 @@ def render_pfd_svg(package: PlantDesignPackage) -> str:
         selection_summary.append(f"Redox: {redox_control.tag}")
 
     summary_line = " | ".join(selection_summary) if selection_summary else "No main components found"
-    parts.append(f'<text x="50" y="690" font-size="10" font-family="Arial, sans-serif" fill="#94a3b8">Main diagram components: {escape(summary_line)}</text>')
+    parts.append(
+        f'<text x="50" y="690" font-size="10" font-family="Arial, sans-serif" fill="#94a3b8">Main diagram components: {escape(summary_line)}</text>'
+    )
 
     # Render additional components in a grid layout below main diagram
     if additional_components:
-        parts.append('<text x="50" y="720" font-size="20" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">Additional Components (Detail Level)</text>')
-        parts.append(f'<text x="50" y="742" font-size="12" font-family="Arial, sans-serif" fill="#64748b">Showing {len(additional_components)} additional components not in main flow diagram</text>')
+        parts.append(
+            '<text x="50" y="720" font-size="20" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">Additional Components (Detail Level)</text>'
+        )
+        parts.append(
+            f'<text x="50" y="742" font-size="12" font-family="Arial, sans-serif" fill="#64748b">Showing {len(additional_components)} additional components not in main flow diagram</text>'
+        )
 
         # Group components by system for organized display
         by_system = {}
@@ -1304,8 +1355,8 @@ def render_pfd_svg(package: PlantDesignPackage) -> str:
                 # Get system color
                 fill_color = _system_color(comp.system_id)
                 # Make it lighter for better visibility
-                if fill_color.startswith('#'):
-                    fill_color = fill_color + '40'  # Add transparency
+                if fill_color.startswith("#"):
+                    fill_color = fill_color + "40"  # Add transparency
 
                 # Truncate component name
                 comp_name = _truncate_text(comp.name, 30)
@@ -1324,7 +1375,9 @@ def render_pfd_svg(package: PlantDesignPackage) -> str:
     # Improved legend (moved down if there are additional components)
     legend_y = base_height - 130 + (additional_rows * 140) if additional_components else 690
     parts.append(f'<rect x="70" y="{legend_y}" width="1240" height="90" rx="16" ry="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>')
-    parts.append(f'<text x="95" y="{legend_y + 30}" font-size="15" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">Legend</text>')
+    parts.append(
+        f'<text x="95" y="{legend_y + 30}" font-size="15" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">Legend</text>'
+    )
 
     # Legend items with color indicators
     legend_items = [
@@ -1334,13 +1387,17 @@ def render_pfd_svg(package: PlantDesignPackage) -> str:
         ("#fef3c7", "Power Block"),
         ("#fee2e2", "Heat Sink"),
         ("#fae8ff", "Drain System"),
-        ("#f5f3ff", "Off-gas System")
+        ("#f5f3ff", "Off-gas System"),
     ]
 
     x_offset = 95
     for color, text in legend_items:
-        parts.append(f'<rect x="{x_offset}" y="{legend_y + 45}" width="22" height="22" rx="4" ry="4" fill="{color}" stroke="#94a3b8" stroke-width="1.5"/>')
-        parts.append(f'<text x="{x_offset + 32}" y="{legend_y + 61}" font-size="13" font-family="Arial, sans-serif" fill="#334155">{text}</text>')
+        parts.append(
+            f'<rect x="{x_offset}" y="{legend_y + 45}" width="22" height="22" rx="4" ry="4" fill="{color}" stroke="#94a3b8" stroke-width="1.5"/>'
+        )
+        parts.append(
+            f'<text x="{x_offset + 32}" y="{legend_y + 61}" font-size="13" font-family="Arial, sans-serif" fill="#334155">{text}</text>'
+        )
         x_offset += 165
 
     parts.append(SVG_FOOTER)
@@ -1361,19 +1418,19 @@ def render_pid_svg(package: PlantDesignPackage) -> str:
 
     # Use robust component selection by tag prefix and kind
     reactor = _select_component(components, "reactor_vessel") or components[0]
-    primary_pump = (_select_component_by_tag_prefix(components, "P-2") or
-                    _select_component_multi(components, "primary_pump", "pump"))
-    primary_hx = (_select_component_by_tag_prefix(components, "E-2") or
-                  _select_component_by_tag_prefix(components, "E-4") or
-                  _select_component_multi(components, "primary_hx", "heat_exchanger"))
+    primary_pump = _select_component_by_tag_prefix(components, "P-2") or _select_component_multi(components, "primary_pump", "pump")
+    primary_hx = (
+        _select_component_by_tag_prefix(components, "E-2")
+        or _select_component_by_tag_prefix(components, "E-4")
+        or _select_component_multi(components, "primary_hx", "heat_exchanger")
+    )
     drain = _select_component_by_tag_prefix(components, "D-") or _select_component(components, "drain_tank")
     offgas_holdup = _select_component_by_tag_prefix(components, "OG-301") or _select_component(components, "offgas_holdup")
     offgas_compressor = _select_component_by_tag_prefix(components, "OG-302")
     offgas_filter = _select_component_by_tag_prefix(components, "OG-303")
     offgas_stack = _select_component_by_tag_prefix(components, "OG-304")
     cover_gas = _select_component_by_tag_prefix(components, "V-") or _select_component(components, "cover_gas_vessel")
-    secondary_pump = (_select_component_by_tag_prefix(components, "P-6") or
-                      _select_component_multi(components, "secondary_pump", "pump"))
+    secondary_pump = _select_component_by_tag_prefix(components, "P-6") or _select_component_multi(components, "secondary_pump", "pump")
     power_block = _select_component_by_tag_prefix(components, "PB-") or _select_component(components, "power_block")
     heat_sink = _select_component_by_tag_prefix(components, "UHS-") or _select_component(components, "ultimate_heat_sink")
     aux_heat_removal = _select_component_by_tag_prefix(components, "AHR-") or _select_component(components, "decay_heat_remover")
@@ -1442,12 +1499,20 @@ def render_pid_svg(package: PlantDesignPackage) -> str:
 
     # Background and title
     bg_height = height - 30
-    parts.append(f'<rect x="15" y="15" width="1520" height="{bg_height}" rx="24" ry="24" fill="#ffffff" stroke="#cbd5e1" stroke-width="3"/>')
-    parts.append('<text x="50" y="55" font-size="28" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">MSR P&ID - ANSI/ISA 5.1-2024</text>')
-    parts.append('<text x="50" y="82" font-size="14" font-family="Arial, sans-serif" fill="#475569">Piping & Instrumentation Diagram with control loops and protection systems</text>')
+    parts.append(
+        f'<rect x="15" y="15" width="1520" height="{bg_height}" rx="24" ry="24" fill="#ffffff" stroke="#cbd5e1" stroke-width="3"/>'
+    )
+    parts.append(
+        '<text x="50" y="55" font-size="28" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">MSR P&ID - ANSI/ISA 5.1-2024</text>'
+    )
+    parts.append(
+        '<text x="50" y="82" font-size="14" font-family="Arial, sans-serif" fill="#475569">Piping & Instrumentation Diagram with control loops and protection systems</text>'
+    )
 
     # Add component and instrumentation count info
-    parts.append(f'<text x="50" y="105" font-size="12" font-family="Arial, sans-serif" fill="#64748b">Components: {len(components)} | Instruments: {len(instruments)} | Control loops: {len(loops)} | Trips: {len(trips)}</text>')
+    parts.append(
+        f'<text x="50" y="105" font-size="12" font-family="Arial, sans-serif" fill="#64748b">Components: {len(components)} | Instruments: {len(instruments)} | Control loops: {len(loops)} | Trips: {len(trips)}</text>'
+    )
 
     # ========================================================================
     # PRIMARY LOOP - DRAGGABLE COMPONENTS WITH ISA SYMBOLS
@@ -1457,21 +1522,21 @@ def render_pid_svg(package: PlantDesignPackage) -> str:
     reactor_x, reactor_y = 280, 250
     parts.append(_rect(reactor_x, reactor_y, 120, 150, reactor.tag, "Reactor Vessel", fill="#dbeafe"))
     # ISA vessel symbol overlay
-    parts.append(_isa_vessel(reactor_x+30, reactor_y+20, 60, 100, has_legs=False))
+    parts.append(_isa_vessel(reactor_x + 30, reactor_y + 20, 60, 100, has_legs=False))
 
     # Primary pump (draggable rect + ISA symbol overlay)
     if primary_pump:
         pump_x, pump_y = 520, 310
         parts.append(_rect(pump_x, pump_y, 100, 100, primary_pump.tag, "Primary Pump", fill="#eff6ff"))
         # ISA pump symbol overlay
-        parts.append(_isa_pump(pump_x+50, pump_y+50, size=35))
+        parts.append(_isa_pump(pump_x + 50, pump_y + 50, size=35))
 
     # Primary heat exchanger (draggable rect + ISA symbol overlay)
     if primary_hx:
         hx_x, hx_y = 720, 240
         parts.append(_rect(hx_x, hx_y, 120, 150, primary_hx.tag, "Primary HX", fill="#dcfce7"))
         # ISA heat exchanger symbol overlay
-        parts.append(_isa_heat_exchanger(hx_x+25, hx_y+30, width=70, height=90))
+        parts.append(_isa_heat_exchanger(hx_x + 25, hx_y + 30, width=70, height=90))
 
     # ========================================================================
     # AUXILIARY SYSTEMS - DRAGGABLE COMPONENTS WITH ISA SYMBOLS
@@ -1482,40 +1547,42 @@ def render_pid_svg(package: PlantDesignPackage) -> str:
         cg_x, cg_y = 140, 130
         parts.append(_rect(cg_x, cg_y, 90, 80, cover_gas.tag, "Cover Gas", fill="#d1fae5"))
         # Sphere symbol overlay
-        parts.append(f'<circle cx="{cg_x+45}" cy="{cg_y+40}" r="25" fill="none" stroke="#1e293b" stroke-width="2"/>')
+        parts.append(f'<circle cx="{cg_x + 45}" cy="{cg_y + 40}" r="25" fill="none" stroke="#1e293b" stroke-width="2"/>')
 
     # Off-gas system chain (draggable rects + ISA symbols)
     if offgas_holdup:
         og1_x, og1_y = 480, 130
         parts.append(_rect(og1_x, og1_y, 95, 80, offgas_holdup.tag, "Off-gas\nHoldup", fill="#f5f3ff"))
-        parts.append(f'<circle cx="{og1_x+47}" cy="{og1_y+40}" r="22" fill="none" stroke="#1e293b" stroke-width="2"/>')
+        parts.append(f'<circle cx="{og1_x + 47}" cy="{og1_y + 40}" r="22" fill="none" stroke="#1e293b" stroke-width="2"/>')
 
     if offgas_compressor:
         og2_x, og2_y = 620, 130
         parts.append(_rect(og2_x, og2_y, 95, 80, offgas_compressor.tag, "Compressor", fill="#ede9fe"))
         # Compressor symbol (circle with diagonal lines)
-        parts.append(f'<circle cx="{og2_x+47}" cy="{og2_y+40}" r="20" fill="none" stroke="#1e293b" stroke-width="2"/>')
-        parts.append(f'<line x1="{og2_x+32}" y1="{og2_y+25}" x2="{og2_x+62}" y2="{og2_y+55}" stroke="#1e293b" stroke-width="2"/>')
-        parts.append(f'<line x1="{og2_x+32}" y1="{og2_y+55}" x2="{og2_x+62}" y2="{og2_y+25}" stroke="#1e293b" stroke-width="2"/>')
+        parts.append(f'<circle cx="{og2_x + 47}" cy="{og2_y + 40}" r="20" fill="none" stroke="#1e293b" stroke-width="2"/>')
+        parts.append(f'<line x1="{og2_x + 32}" y1="{og2_y + 25}" x2="{og2_x + 62}" y2="{og2_y + 55}" stroke="#1e293b" stroke-width="2"/>')
+        parts.append(f'<line x1="{og2_x + 32}" y1="{og2_y + 55}" x2="{og2_x + 62}" y2="{og2_y + 25}" stroke="#1e293b" stroke-width="2"/>')
 
     if offgas_filter:
         og3_x, og3_y = 760, 130
         parts.append(_rect(og3_x, og3_y, 95, 80, offgas_filter.tag, "Filter", fill="#e0e7ff"))
         # Filter symbol (triangle)
-        parts.append(f'<polygon points="{og3_x+47},{og3_y+20} {og3_x+27},{og3_y+60} {og3_x+67},{og3_y+60}" fill="none" stroke="#1e293b" stroke-width="2"/>')
+        parts.append(
+            f'<polygon points="{og3_x + 47},{og3_y + 20} {og3_x + 27},{og3_y + 60} {og3_x + 67},{og3_y + 60}" fill="none" stroke="#1e293b" stroke-width="2"/>'
+        )
 
     if offgas_stack:
         og4_x, og4_y = 900, 130
         parts.append(_rect(og4_x, og4_y, 80, 80, offgas_stack.tag, "Stack", fill="#dbeafe"))
         # Stack symbol (tall rectangle)
-        parts.append(f'<rect x="{og4_x+30}" y="{og4_y+15}" width="20" height="50" fill="none" stroke="#1e293b" stroke-width="2"/>')
+        parts.append(f'<rect x="{og4_x + 30}" y="{og4_y + 15}" width="20" height="50" fill="none" stroke="#1e293b" stroke-width="2"/>')
 
     # Drain tank (draggable rect + ISA vessel symbol)
     if drain:
         drain_x, drain_y = 280, 540
         parts.append(_rect(drain_x, drain_y, 100, 110, drain.tag, "Drain Tank", fill="#fae8ff"))
         # ISA vessel symbol overlay
-        parts.append(_isa_vessel(drain_x+20, drain_y+20, 60, 70, has_legs=False))
+        parts.append(_isa_vessel(drain_x + 20, drain_y + 20, 60, 70, has_legs=False))
 
     # Auxiliary heat removal (draggable rect + cooler symbol)
     if aux_heat_removal:
@@ -1524,14 +1591,16 @@ def render_pid_svg(package: PlantDesignPackage) -> str:
         # Cooler fins symbol
         for i in range(5):
             x_pos = ahr_x + 25 + i * 18
-            parts.append(f'<line x1="{x_pos}" y1="{ahr_y+20}" x2="{x_pos}" y2="{ahr_y+70}" stroke="#1e293b" stroke-width="1.5"/>')
+            parts.append(f'<line x1="{x_pos}" y1="{ahr_y + 20}" x2="{x_pos}" y2="{ahr_y + 70}" stroke="#1e293b" stroke-width="1.5"/>')
 
     # Heat sink (draggable rect + cooling tower symbol)
     if heat_sink:
         sink_x, sink_y = 1210, 450
         parts.append(_rect(sink_x, sink_y, 120, 90, heat_sink.tag, "Heat Sink", fill="#fee2e2"))
         # Cooling tower symbol
-        parts.append(f'<path d="M {sink_x+35},{sink_y+70} L {sink_x+35},{sink_y+30} L {sink_x+60},{sink_y+25} L {sink_x+85},{sink_y+30} L {sink_x+85},{sink_y+70}" stroke="#1e293b" stroke-width="1.5" fill="none"/>')
+        parts.append(
+            f'<path d="M {sink_x + 35},{sink_y + 70} L {sink_x + 35},{sink_y + 30} L {sink_x + 60},{sink_y + 25} L {sink_x + 85},{sink_y + 30} L {sink_x + 85},{sink_y + 70}" stroke="#1e293b" stroke-width="1.5" fill="none"/>'
+        )
 
     # Chemistry sampling (draggable rect)
     if chemistry_sampling:
@@ -1548,7 +1617,7 @@ def render_pid_svg(package: PlantDesignPackage) -> str:
         sec_pump_x, sec_pump_y = 840, 460
         parts.append(_rect(sec_pump_x, sec_pump_y, 100, 100, secondary_pump.tag, "Secondary\nPump", fill="#fef9c3"))
         # ISA pump symbol overlay
-        parts.append(_isa_pump(sec_pump_x+50, sec_pump_y+50, size=35))
+        parts.append(_isa_pump(sec_pump_x + 50, sec_pump_y + 50, size=35))
 
     # Power block (draggable rect)
     if power_block:
@@ -1600,7 +1669,7 @@ def render_pid_svg(package: PlantDesignPackage) -> str:
     # Chemistry connections
     if chemistry_sampling:
         parts.append(_isa_signal_line(210, 395, 280, 360, "electric"))  # Sampling line from reactor
-        parts.append(f'<text x="235" y="375" font-size="9" fill="#f59e0b">Sample</text>')
+        parts.append('<text x="235" y="375" font-size="9" fill="#f59e0b">Sample</text>')
 
     if redox_control:
         parts.append(_arrow(210, 485, 280, 380, "H₂ injection", "#b45309"))  # Redox control to reactor
@@ -1673,27 +1742,29 @@ def render_pid_svg(package: PlantDesignPackage) -> str:
 
     # Primary flow control valve
     parts.append(_isa_valve(570, 360, valve_type="control", size=18))
-    parts.append(f'<text x="570" y="395" font-size="8" text-anchor="middle" fill="#475569">FCV-401</text>')
+    parts.append('<text x="570" y="395" font-size="8" text-anchor="middle" fill="#475569">FCV-401</text>')
 
     # Cover gas pressure control valve
     if cover_gas:
         parts.append(_isa_valve(265, 215, valve_type="control", size=16))
-        parts.append(f'<text x="265" y="245" font-size="8" text-anchor="middle" fill="#475569">PCV-301</text>')
+        parts.append('<text x="265" y="245" font-size="8" text-anchor="middle" fill="#475569">PCV-301</text>')
 
     # Off-gas isolation valve
     if offgas_holdup and offgas_compressor:
         parts.append(_isa_valve(595, 170, valve_type="gate", size=14))
-        parts.append(f'<text x="595" y="200" font-size="7" text-anchor="middle" fill="#475569">V-301</text>')
+        parts.append('<text x="595" y="200" font-size="7" text-anchor="middle" fill="#475569">V-301</text>')
 
     # Freeze plug valve (already added in drain connection section)
 
     # Secondary flow control
     if secondary_pump and power_block:
         parts.append(_isa_valve(1010, 390, valve_type="control", size=16))
-        parts.append(f'<text x="1010" y="420" font-size="8" text-anchor="middle" fill="#475569">FCV-402</text>')
+        parts.append('<text x="1010" y="420" font-size="8" text-anchor="middle" fill="#475569">FCV-402</text>')
 
     # Controllers section with better spacing
-    parts.append('<text x="1210" y="485" font-size="15" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">Control Loops</text>')
+    parts.append(
+        '<text x="1210" y="485" font-size="15" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">Control Loops</text>'
+    )
     loop_x = 1190
     base_y = 500
     for idx, loop in enumerate(loops[:4]):
@@ -1702,7 +1773,9 @@ def render_pid_svg(package: PlantDesignPackage) -> str:
         parts.append(_rect(loop_x, y, 280, 48, loop.tag, loop_name, fill="#f0f9ff"))
 
     # Trips section
-    parts.append('<text x="1210" y="755" font-size="15" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">Protection Trips</text>')
+    parts.append(
+        '<text x="1210" y="755" font-size="15" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">Protection Trips</text>'
+    )
     trip_x = 1190
     trip_base_y = 770
     for idx, trip in enumerate(trips[:3]):
@@ -1713,7 +1786,9 @@ def render_pid_svg(package: PlantDesignPackage) -> str:
     # Render additional components in a grid layout below main diagram
     if additional_components:
         add_comp_start_y = base_height - 140
-        parts.append(f'<text x="50" y="{add_comp_start_y}" font-size="20" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">Additional Components (Detail Level)</text>')
+        parts.append(
+            f'<text x="50" y="{add_comp_start_y}" font-size="20" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">Additional Components (Detail Level)</text>'
+        )
 
         # Group components by system for organized display
         by_system = {}
@@ -1738,8 +1813,8 @@ def render_pid_svg(package: PlantDesignPackage) -> str:
                 # Get system color
                 fill_color = _system_color(comp.system_id)
                 # Make it lighter for better visibility
-                if fill_color.startswith('#'):
-                    fill_color = fill_color + '40'  # Add transparency
+                if fill_color.startswith("#"):
+                    fill_color = fill_color + "40"  # Add transparency
 
                 # Truncate component name
                 comp_name = _truncate_text(comp.name, 30)
@@ -1757,20 +1832,28 @@ def render_pid_svg(package: PlantDesignPackage) -> str:
 
     # Summary panel (moved down if there are additional components)
     summary_y = base_height - 130 + (additional_rows * 140) if additional_components else 850
-    parts.append(f'<rect x="80" y="{summary_y}" width="1070" height="95" rx="16" ry="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>')
-    parts.append(f'<text x="105" y="{summary_y + 30}" font-size="15" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">Generated Protection and Control Basis</text>')
+    parts.append(
+        f'<rect x="80" y="{summary_y}" width="1070" height="95" rx="16" ry="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>'
+    )
+    parts.append(
+        f'<text x="105" y="{summary_y + 30}" font-size="15" font-family="Arial, sans-serif" font-weight="700" fill="#0f172a">Generated Protection and Control Basis</text>'
+    )
 
     if trips:
         trip_names = [_truncate_text(trip.name, 40) for trip in trips[:3]]
         trip_text = "; ".join(trip_names)
         wrapped_trips = _wrap_text(trip_text, 110)
         for idx, line in enumerate(wrapped_trips[:2]):
-            parts.append(f'<text x="105" y="{summary_y + 55 + idx*18}" font-size="13" font-family="Arial, sans-serif" fill="#475569">Trips: {escape(line)}</text>')
+            parts.append(
+                f'<text x="105" y="{summary_y + 55 + idx * 18}" font-size="13" font-family="Arial, sans-serif" fill="#475569">Trips: {escape(line)}</text>'
+            )
 
     if loops:
         loop_names = [_truncate_text(loop.name, 40) for loop in loops[:4]]
         loop_text = "; ".join(loop_names)
-        parts.append(f'<text x="105" y="{summary_y + 80}" font-size="13" font-family="Arial, sans-serif" fill="#475569">Loops: {escape(_truncate_text(loop_text, 110))}</text>')
+        parts.append(
+            f'<text x="105" y="{summary_y + 80}" font-size="13" font-family="Arial, sans-serif" fill="#475569">Loops: {escape(_truncate_text(loop_text, 110))}</text>'
+        )
 
     parts.append(SVG_FOOTER)
     svg_content = "".join(parts)

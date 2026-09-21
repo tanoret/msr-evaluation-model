@@ -1,21 +1,12 @@
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import streamlit as st
 
-ROOT = Path(__file__).resolve().parent
-SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from msr_em.ui_theme import (  # noqa: E402
+from msr_em.ui_theme import (
     inject_pro_theme,
-    render_hero,
     render_card_grid,
     render_feature_grid,
-    render_status_badge,
+    render_hero,
 )
 
 st.set_page_config(
@@ -204,7 +195,7 @@ use in any engineering or regulatory context.
     # Call to Action
     st.markdown("## 👉 Ready to Start?")
 
-    col1, col2, col3 = st.columns([1, 2, 1])
+    col1, col2, _col3 = st.columns([1, 2, 1])
     with col2:
         st.markdown(
             """

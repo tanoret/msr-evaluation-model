@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 from typing import Any
 
 from msr_scope_v1 import ScopeV1
 
 from .models import PlantDesignPackage
 from .step3_models import MonteCarloConfig, Step3DesignBasis
-
 
 MATERIAL_LIBRARY = {
     "fluoride": {
@@ -59,13 +57,13 @@ def build_model():
     materials = openmc.Materials()
 
     fuel = openmc.Material(name='fuel_salt')
-    fuel.set_density('g/cm3', {family['fuel_density_g_cm3']:.3f})
+    fuel.set_density('g/cm3', {family["fuel_density_g_cm3"]:.3f})
 {fuel_lines}
     materials.append(fuel)
 
     structure = openmc.Material(name='structure')
-    structure.set_density('g/cm3', {family['structural'][1]:.3f})
-    structure.add_nuclide('{family['structural'][0]}', 1.0)
+    structure.set_density('g/cm3', {family["structural"][1]:.3f})
+    structure.add_nuclide('{family["structural"][0]}', 1.0)
     materials.append(structure){moderator_block}
     bottom = openmc.ZPlane(z0={core_zmin:.5f}, boundary_type='vacuum')
     top = openmc.ZPlane(z0={core_zmax:.5f}, boundary_type='vacuum')
@@ -76,7 +74,7 @@ def build_model():
     reflector_region = +core_cyl & -vessel_cyl & +bottom & -top
 
     cells = []
-    if {str(scope.design_variant.moderator != 'none')}:
+    if {scope.design_variant.moderator != "none"!s}:
         channel_radius = {basis.core_radius_m / max(rod_regions * 4, 8):.5f}
         pitch = {basis.core_radius_m / max(rod_regions, 2):.5f}
         for ix in range(-{rod_regions}, {rod_regions}+1):

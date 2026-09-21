@@ -1,0 +1,31 @@
+codecov:
+  require_ci_to_pass: true
+
+coverage:
+  precision: 1
+  round: down
+  range: "50...85"
+
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 1%
+        informational: false
+    patch:
+      default:
+        # New code carries a higher bar than the legacy modules it sits next to.
+        target: 80%
+        threshold: 0%
+
+ignore:
+  - "docs/**"
+  - "report/**"
+  # Shadowed matplotlib duplicates, scheduled for deletion in P9.
+  - "src/msr_em/step3_plotting.py"
+  - "src/msr_em/step4_plotting.py"
+
+comment:
+  layout: "reach, diff, flags, files"
+  behavior: default
+  require_changes: true

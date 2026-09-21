@@ -8,7 +8,6 @@ from typing import Literal
 
 from .models import PlantDesignPackage
 
-
 Provider = Literal["openai", "anthropic"]
 
 
@@ -20,17 +19,10 @@ def default_provider_model(provider: Provider) -> str:
 
 def package_review_prompt(package: PlantDesignPackage, focus: str = "overall") -> str:
     component_lines = "\n".join(
-        f"- {component.tag} | {component.kind} | {component.name} | {component.zone}"
-        for component in package.components[:20]
+        f"- {component.tag} | {component.kind} | {component.name} | {component.zone}" for component in package.components[:20]
     )
-    trip_lines = "\n".join(
-        f"- {trip.tag} | {trip.name} | {trip.cause_logic}"
-        for trip in package.trips[:10]
-    )
-    loop_lines = "\n".join(
-        f"- {loop.tag} | {loop.name} | {loop.objective}"
-        for loop in package.control_loops[:10]
-    )
+    trip_lines = "\n".join(f"- {trip.tag} | {trip.name} | {trip.cause_logic}" for trip in package.trips[:10])
+    loop_lines = "\n".join(f"- {loop.tag} | {loop.name} | {loop.objective}" for loop in package.control_loops[:10])
     assumption_lines = "\n".join(f"- {item}" for item in package.design_assumptions[:10])
 
     return (
@@ -75,9 +67,7 @@ def local_fallback_review(package: PlantDesignPackage, focus: str = "overall") -
     if not redox_monitoring:
         risks.append("Chemistry and redox monitoring are absent even though molten-salt compatibility depends on them.")
     if missing_placeholders:
-        risks.append(
-            "Some generated setpoints still need project-specific validation: " + ", ".join(missing_placeholders[:8])
-        )
+        risks.append("Some generated setpoints still need project-specific validation: " + ", ".join(missing_placeholders[:8]))
     if not any(component.kind == "containment" for component in package.components):
         risks.append("Functional containment boundary is not explicitly represented.")
 
@@ -96,7 +86,14 @@ def local_fallback_review(package: PlantDesignPackage, focus: str = "overall") -
         *[f"- {item}" for item in strengths],
         "",
         "Missing details:",
-        *[f"- {item}" for item in (["No major structural gaps detected in the synthesized baseline."] if not missing_placeholders else ["Project-specific validation is still needed for placeholder setpoints and assumptions."])],
+        *[
+            f"- {item}"
+            for item in (
+                ["No major structural gaps detected in the synthesized baseline."]
+                if not missing_placeholders
+                else ["Project-specific validation is still needed for placeholder setpoints and assumptions."]
+            )
+        ],
         "",
         "Risks:",
         *[f"- {item}" for item in (risks or ["No immediate critical modeling gap detected in the baseline package."])],

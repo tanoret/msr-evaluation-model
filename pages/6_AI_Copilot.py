@@ -1,17 +1,9 @@
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import streamlit as st
 from pydantic import ValidationError
 
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from msr_em import (  # noqa: E402
+from msr_em import (
     build_variant_profile,
     default_provider_model,
     explain_provider_error,
@@ -20,9 +12,9 @@ from msr_em import (  # noqa: E402
     run_provider_review,
     synthesize_design,
 )
-from msr_em.page_helpers import get_scope_payload, scope_badges, validate_scope_payload, validation_error_text  # noqa: E402
-from msr_em.ui_theme import inject_pro_theme, render_card_grid, render_hero  # noqa: E402
-from msr_em.help_system import render_global_help_sidebar  # noqa: E402
+from msr_em.help_system import render_global_help_sidebar
+from msr_em.page_helpers import get_scope_payload, scope_badges, validate_scope_payload, validation_error_text
+from msr_em.ui_theme import inject_pro_theme, render_card_grid, render_hero
 
 # Inject professional theme
 inject_pro_theme()
@@ -46,12 +38,22 @@ except ValidationError as exc:
 
 package = synthesize_design(scope)
 profile = build_variant_profile(scope)
-render_hero("Engineering copilot review", "Use deterministic checks first, then optionally add OpenAI or Anthropic review for critique, gap-finding, and polish.", scope_badges(scope) + profile.recommended_transients[:2])
-render_card_grid([
-    {"title": "Review focus", "detail": ", ".join(profile.hazards[:4])},
-    {"title": "Likely operator focus", "detail": ", ".join(profile.operator_focus[:4])},
-    {"title": "Plant package basis", "detail": f"{len(package.systems)} systems | {len(package.components)} components | {len(package.interfaces)} interfaces"},
-], columns_per_row=3)
+render_hero(
+    "Engineering copilot review",
+    "Use deterministic checks first, then optionally add OpenAI or Anthropic review for critique, gap-finding, and polish.",
+    scope_badges(scope) + profile.recommended_transients[:2],
+)
+render_card_grid(
+    [
+        {"title": "Review focus", "detail": ", ".join(profile.hazards[:4])},
+        {"title": "Likely operator focus", "detail": ", ".join(profile.operator_focus[:4])},
+        {
+            "title": "Plant package basis",
+            "detail": f"{len(package.systems)} systems | {len(package.components)} components | {len(package.interfaces)} interfaces",
+        },
+    ],
+    columns_per_row=3,
+)
 
 focus = st.selectbox(
     "Review focus",
@@ -86,7 +88,7 @@ if st.button("Run provider review", type="primary"):
             try:
                 review_text = run_provider_review(package, provider=provider, api_key=api_key, model=model, focus=focus)
                 st.text_area("Provider review", review_text, height=420)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 st.error(explain_provider_error(exc))
 
 with st.expander("What the copilot sees"):

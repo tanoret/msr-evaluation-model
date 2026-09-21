@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -8,8 +8,8 @@ from plotly.subplots import make_subplots
 from .plot_config import COLOR_SCALE_CATEGORICAL, add_uncertainty_envelope
 from .step4_models import Step4ExecutionBundle
 
-_SUBPLOT_MARGIN = dict(l=60, r=25, t=90, b=60)
-_SINGLE_MARGIN = dict(l=60, r=25, t=65, b=55)
+_SUBPLOT_MARGIN = {"l": 60, "r": 25, "t": 90, "b": 60}
+_SINGLE_MARGIN = {"l": 60, "r": 25, "t": 65, "b": 55}
 
 
 def _apply_event_lines(fig: go.Figure, events: Iterable[dict[str, object]]) -> None:
@@ -23,7 +23,8 @@ def _apply_event_lines(fig: go.Figure, events: Iterable[dict[str, object]]) -> N
 def thermal_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
     frame = bundle.thermal_history
     fig = make_subplots(
-        rows=3, cols=1,
+        rows=3,
+        cols=1,
         shared_xaxes=True,
         vertical_spacing=0.08,
         subplot_titles=[
@@ -67,7 +68,11 @@ def thermal_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
             ci += 1
 
     # Row 3: Flows with ±4 % envelope; availability fractions without envelope
-    flow_cols = {"primary_flow_kg_s": "Primary flow", "intermediate_flow_kg_s": "Intermediate flow", "secondary_flow_kg_s": "Secondary flow"}
+    flow_cols = {
+        "primary_flow_kg_s": "Primary flow",
+        "intermediate_flow_kg_s": "Intermediate flow",
+        "secondary_flow_kg_s": "Secondary flow",
+    }
     frac_cols = {"demand_frac": "Demand", "pump_availability": "Pump availability", "sink_availability": "Sink availability"}
     for col_name, name in flow_cols.items():
         if col_name in frame:
@@ -88,7 +93,7 @@ def thermal_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
         template="plotly_white",
         height=940,
         margin=_SUBPLOT_MARGIN,
-        legend=dict(orientation="h", yanchor="top", y=-0.07, xanchor="center", x=0.5),
+        legend={"orientation": "h", "yanchor": "top", "y": -0.07, "xanchor": "center", "x": 0.5},
     )
     fig.update_yaxes(title_text="Temperature (°C)", row=1, col=1)
     fig.update_yaxes(title_text="Temperature (°C)", row=2, col=1)
@@ -100,7 +105,8 @@ def thermal_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
 def regime_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
     frame = bundle.regime_history
     fig = make_subplots(
-        rows=1, cols=2,
+        rows=1,
+        cols=2,
         subplot_titles=["Reynolds–Richardson trajectory", "Nusselt and hydraulic indicators"],
     )
     fig.add_trace(
@@ -108,11 +114,12 @@ def regime_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
             x=frame["primary_re"],
             y=frame["primary_ri"],
             mode="markers+lines",
-            marker=dict(color=frame["time_s"], colorscale="Viridis", colorbar_title="Time (s)"),
+            marker={"color": frame["time_s"], "colorscale": "Viridis", "colorbar_title": "Time (s)"},
             name="Primary trajectory",
             hovertemplate="Re: %{x:.1f}<br>Ri: %{y:.3g}<extra></extra>",
         ),
-        row=1, col=1,
+        row=1,
+        col=1,
     )
     ci = 0
     for col_name, name in [
@@ -135,7 +142,7 @@ def regime_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
         template="plotly_white",
         height=480,
         margin=_SUBPLOT_MARGIN,
-        legend=dict(orientation="h", yanchor="top", y=-0.12, xanchor="center", x=0.5),
+        legend={"orientation": "h", "yanchor": "top", "y": -0.12, "xanchor": "center", "x": 0.5},
     )
     return fig
 
@@ -143,11 +150,16 @@ def regime_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
 def phase_change_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
     frame = bundle.thermal_history
     fig = make_subplots(
-        rows=1, cols=2,
+        rows=1,
+        cols=2,
         subplot_titles=["Freeze plug and line state", "Drain progression and tank response"],
     )
     ci = 0
-    plug_cols = {"freeze_plug_temp_c": "Freeze plug temp", "freeze_plug_liquid_frac": "Freeze plug liquid frac", "line_solid_frac": "Line solid frac"}
+    plug_cols = {
+        "freeze_plug_temp_c": "Freeze plug temp",
+        "freeze_plug_liquid_frac": "Freeze plug liquid frac",
+        "line_solid_frac": "Line solid frac",
+    }
     drain_cols = {"drain_frac": "Drain fraction", "drain_tank_temp_c": "Drain tank temp", "drain_open": "Drain open"}
     for col_name, name in plug_cols.items():
         if col_name in frame:
@@ -170,7 +182,7 @@ def phase_change_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
         template="plotly_white",
         height=480,
         margin=_SUBPLOT_MARGIN,
-        legend=dict(orientation="h", yanchor="top", y=-0.12, xanchor="center", x=0.5),
+        legend={"orientation": "h", "yanchor": "top", "y": -0.12, "xanchor": "center", "x": 0.5},
     )
     fig.update_xaxes(title_text="Time (s)")
     return fig
@@ -179,12 +191,20 @@ def phase_change_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
 def mechanical_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
     frame = bundle.mechanics_history
     fig = make_subplots(
-        rows=1, cols=2,
+        rows=1,
+        cols=2,
         subplot_titles=["Stress screening", "Usage and damage accumulation"],
     )
     ci = 0
     stress_cols = {"vessel_stress_mpa": "Vessel stress", "hx_stress_mpa": "HX stress", "graphite_stress_mpa": "Graphite stress"}
-    usage_cols = {"vessel_usage_ratio": "Vessel usage", "hx_usage_ratio": "HX usage", "graphite_usage_ratio": "Graphite usage", "vessel_creep_usage": "Vessel creep", "hx_creep_usage": "HX creep", "graphite_damage_proxy": "Graphite damage"}
+    usage_cols = {
+        "vessel_usage_ratio": "Vessel usage",
+        "hx_usage_ratio": "HX usage",
+        "graphite_usage_ratio": "Graphite usage",
+        "vessel_creep_usage": "Vessel creep",
+        "hx_creep_usage": "HX creep",
+        "graphite_damage_proxy": "Graphite damage",
+    }
     for col_name, name in stress_cols.items():
         if col_name in frame:
             color = COLOR_SCALE_CATEGORICAL[ci % 8]
@@ -205,7 +225,7 @@ def mechanical_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
         template="plotly_white",
         height=480,
         margin=_SUBPLOT_MARGIN,
-        legend=dict(orientation="h", yanchor="top", y=-0.12, xanchor="center", x=0.5),
+        legend={"orientation": "h", "yanchor": "top", "y": -0.12, "xanchor": "center", "x": 0.5},
     )
     fig.update_xaxes(title_text="Time (s)")
     fig.update_yaxes(title_text="MPa", row=1, col=1)
@@ -217,7 +237,15 @@ def energy_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
     frame = bundle.energy_history
     fig = go.Figure()
     ci = 0
-    for col in ["q_core_gen_mw", "q_primary_to_intermediate_mw", "q_intermediate_to_bop_mw", "q_bop_to_sink_mw", "q_vessel_to_ambient_mw", "q_drain_to_ambient_mw", "energy_imbalance_mw"]:
+    for col in [
+        "q_core_gen_mw",
+        "q_primary_to_intermediate_mw",
+        "q_intermediate_to_bop_mw",
+        "q_bop_to_sink_mw",
+        "q_vessel_to_ambient_mw",
+        "q_drain_to_ambient_mw",
+        "energy_imbalance_mw",
+    ]:
         if col in frame:
             color = COLOR_SCALE_CATEGORICAL[ci % 8]
             y = frame[col]
@@ -232,7 +260,7 @@ def energy_dashboard(bundle: Step4ExecutionBundle) -> go.Figure:
         margin=_SINGLE_MARGIN,
         xaxis_title="Time (s)",
         yaxis_title="Power (MW)",
-        legend=dict(orientation="h", yanchor="top", y=-0.14, xanchor="center", x=0.5),
+        legend={"orientation": "h", "yanchor": "top", "y": -0.14, "xanchor": "center", "x": 0.5},
     )
     return fig
 

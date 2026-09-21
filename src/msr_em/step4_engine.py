@@ -1,21 +1,23 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import exp, pi, sqrt
+from math import copysign, exp, log10, pi, sqrt
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from msr_scope_v1 import ScopeV1
 
 from .models import PlantDesignPackage
+from .properties import celsius, salt, salt_for_family, solid
+from .scenarios import REGISTRY
 from .step4_models import (
-    ControlsConfig,
+    RUNTIME_PRESETS,
     HeatTransferPath,
+    HeatTransferSurface,
     HydraulicLoopSpec,
     MechanicsConfig,
-    PhaseChangeConfig,
-    RUNTIME_PRESETS,
     SaltPropertyState,
     Step4Config,
     Step4DesignBasis,
@@ -24,36 +26,12 @@ from .step4_models import (
     StructureNodeSpec,
 )
 
-
-SCENARIO_LIBRARY: dict[str, dict[str, str]] = {
-    "steady_state": {"category": "normal_operation", "family": "thermal_hydraulic_events", "label": "Steady-state hold"},
-    "startup_heatup": {"category": "normal_operation", "family": "thermal_hydraulic_events", "label": "Startup heatup"},
-    "planned_load_follow": {"category": "normal_operation", "family": "thermal_hydraulic_events", "label": "Planned load-follow"},
-    "single_pump_coastdown": {"category": "aoo", "family": "thermal_hydraulic_events", "label": "Single pump coastdown"},
-    "loss_of_forced_circulation": {"category": "dbe", "family": "thermal_hydraulic_events", "label": "Loss of forced circulation"},
-    "loss_of_heat_sink": {"category": "dbe", "family": "thermal_hydraulic_events", "label": "Loss of heat sink"},
-    "heat_exchanger_tube_leak": {"category": "dbe", "family": "thermal_hydraulic_events", "label": "Heat exchanger tube leak"},
-    "freeze_plug_drain_down": {"category": "dbe", "family": "salt_specific_events", "label": "Freeze-plug drain-down"},
-    "line_plugging": {"category": "dbe", "family": "salt_specific_events", "label": "Line plugging"},
-    "restart_after_freeze": {"category": "normal_operation", "family": "salt_specific_events", "label": "Restart after freeze"},
-    "station_blackout": {"category": "external", "family": "external_hazards", "label": "Station blackout"},
-    "seismic_loss_of_power": {"category": "external", "family": "external_hazards", "label": "Seismic loss of power"},
-}
-
-SCENARIO_DESCRIPTIONS: dict[str, str] = {
-    "steady_state": "Holds the plant near its nominal thermal-hydraulic condition to inspect loop balances and margins.",
-    "startup_heatup": "Uses auxiliary heating and gradual flow establishment to warm salts, structures, and freeze-sensitive locations.",
-    "planned_load_follow": "Reduces demanded power while coordinated pump and heat-rejection systems follow the power maneuver.",
-    "single_pump_coastdown": "A partial-flow event in which one circulating path coasts down but the plant remains in an operational occurrence envelope.",
-    "loss_of_forced_circulation": "All forced primary circulation is lost and the model checks whether natural circulation can carry decay heat.",
-    "loss_of_heat_sink": "Ultimate heat rejection degrades and the primary, intermediate, and balance-of-plant thermal inventories heat up together.",
-    "heat_exchanger_tube_leak": "A heat exchanger upset isolates heat-rejection capacity and penalizes hydraulic performance.",
-    "freeze_plug_drain_down": "The freeze plug warms and the active inventory drains to a passive tank where cooldown and re-solidification are tracked.",
-    "line_plugging": "A cold-leg or transfer-line solidification event reduces flow area and can force protective action.",
-    "restart_after_freeze": "Restart heaters and thermal-management paths reopen a partially frozen line so circulation can be restored.",
-    "station_blackout": "Loss of offsite power removes pumps and degrades sink performance, challenging natural circulation and passive drain features.",
-    "seismic_loss_of_power": "A harsher loss-of-power case with stronger structural transients and degraded hydraulic margins.",
-}
+#: Read-only projections of :data:`msr_em.scenarios.REGISTRY`. Before P6 these were two
+#: hand-maintained literals that disagreed with the step 3 pair on the family of
+#: ``planned_load_follow`` and ``heat_exchanger_tube_leak`` and on the category of
+#: ``station_blackout``. The registry is the source of truth; do not add entries here.
+SCENARIO_LIBRARY: dict[str, dict[str, str]] = REGISTRY.legacy_library("thermal_hydraulics")
+SCENARIO_DESCRIPTIONS: dict[str, str] = REGISTRY.legacy_descriptions("thermal_hydraulics")
 
 G_M_S2 = 9.81
 
@@ -101,19 +79,15 @@ def scenario_description(name: str) -> str:
 
 
 def applicable_step4_scenarios(scope: ScopeV1) -> list[str]:
-    categories = set(scope.safety_basis.event_categories)
-    families = set(scope.safety_basis.scenario_families)
-    allowed: list[str] = []
-    for name, meta in SCENARIO_LIBRARY.items():
-        if meta["category"] == "external":
-            allowed.append(name)
-            continue
-        if meta["category"] in categories and meta["family"] in families:
-            allowed.append(name)
-    if scope.design_variant.drain_system == "none_applicable":
-        allowed = [item for item in allowed if item not in {"freeze_plug_drain_down"}]
-    if scope.design_variant.fuel_form == "static_salt_fuel":
-        allowed = [item for item in allowed if item not in {"freeze_plug_drain_down"}]
+    """Thermal-hydraulic scenarios this scope admits, in registry (event-class) order.
+
+    The drain-down case is withdrawn for a variant that has no drain path or no circulating
+    fuel, because there is nothing to drain -- an applicability question the registry cannot
+    answer from event classes alone.
+    """
+    allowed = REGISTRY.applicable("thermal_hydraulics", scope.safety_basis.event_categories, scope.safety_basis.scenario_families)
+    if scope.design_variant.drain_system == "none_applicable" or scope.design_variant.fuel_form == "static_salt_fuel":
+        allowed = [item for item in allowed if item != "freeze_plug_drain_down"]
     return allowed or ["steady_state", "planned_load_follow", "loss_of_forced_circulation", "loss_of_heat_sink"]
 
 
@@ -172,30 +146,30 @@ def _secondary_name(scope: ScopeV1) -> str:
     return "secondary heat transport fluid"
 
 
-def _salt_properties(salt_family: str, temp_c: float) -> SaltPropertyState:
-    temp_c = max(350.0, float(temp_c))
-    if salt_family == "chloride":
-        density = 3950.0 - 0.62 * (temp_c - 650.0)
-        cp = 1180.0 + 0.18 * (temp_c - 650.0)
-        mu = 0.018 * exp(-0.0045 * (temp_c - 500.0))
-        k = 0.48 + 0.00010 * (temp_c - 650.0)
-        beta = 2.9e-4
-    else:
-        density = 3400.0 - 0.52 * (temp_c - 600.0)
-        cp = 1900.0 + 0.12 * (temp_c - 600.0)
-        mu = 0.009 * exp(-0.0040 * (temp_c - 500.0))
-        k = 0.80 + 0.00012 * (temp_c - 600.0)
-        beta = 3.5e-4
-    nu = mu / max(density, 1.0)
-    pr = cp * mu / max(k, 1e-6)
+def _salt_properties(salt_family: str, temp_c: float, salt_system: str | None = None) -> SaltPropertyState:
+    """Salt state at ``temp_c`` from :mod:`msr_em.properties`, the single source of truth.
+
+    This function used to carry its own inline fits. Those fits disagreed with the ones in
+    ``synthesis`` and ``step3_openmc``: the same fluoride specific heat appeared as 1.9, 1.8 and
+    1.65 kJ/(kg K) across the three modules, so the thermal and neutronic models of one reactor were
+    built on different salts. All three now resolve through ``properties.salt``.
+
+    ``clamp_to_range=True`` is deliberate. A drain-down transient walks the salt temperature down
+    towards ambient, and the cited density fits are linear over the liquid range only -- evaluated at
+    400 K one of them returns a negative density. Holding the correlation at the edge of its cited
+    window keeps the transient numerically meaningful, and the substitution is recorded in the
+    returned value's ``method`` field rather than hidden.
+    """
+    resolved = salt_for_family(salt_family, salt_system)
+    state = salt(resolved, celsius(float(temp_c)), clamp_to_range=True)
     return SaltPropertyState(
-        reference_temp_c=temp_c,
-        density_kg_m3=max(density, 1500.0),
-        cp_j_kg_k=max(cp, 500.0),
-        viscosity_pa_s=max(mu, 5e-4),
-        conductivity_w_m_k=max(k, 0.05),
-        prandtl=max(pr, 0.05),
-        thermal_expansion_1_k=beta,
+        reference_temp_c=float(temp_c),
+        density_kg_m3=state.density.value,
+        cp_j_kg_k=state.cp.value,
+        viscosity_pa_s=state.viscosity.value,
+        conductivity_w_m_k=state.thermal_conductivity.value,
+        prandtl=state.prandtl.value,
+        thermal_expansion_1_k=state.thermal_expansion.value,
     )
 
 
@@ -250,8 +224,21 @@ def _target_velocity(scope: ScopeV1) -> float:
     return 1.55
 
 
-def _loop_spec(label: str, fluid: str, nominal_flow_kg_s: float, density_kg_m3: float, length_m: float, elevation_m: float, delta_t_c: float, roughness_mm: float, has_pump: bool = True, active: bool = True) -> HydraulicLoopSpec:
-    velocity = max(0.35, min(2.6, nominal_flow_kg_s / max(density_kg_m3, 1.0) / max(1e-6, nominal_flow_kg_s / max(density_kg_m3, 1.0) / 1.25)))
+def _loop_spec(
+    label: str,
+    fluid: str,
+    nominal_flow_kg_s: float,
+    density_kg_m3: float,
+    length_m: float,
+    elevation_m: float,
+    delta_t_c: float,
+    roughness_mm: float,
+    has_pump: bool = True,
+    active: bool = True,
+) -> HydraulicLoopSpec:
+    velocity = max(
+        0.35, min(2.6, nominal_flow_kg_s / max(density_kg_m3, 1.0) / max(1e-6, nominal_flow_kg_s / max(density_kg_m3, 1.0) / 1.25))
+    )
     # Keep the hydraulic diameter explicit and stable rather than solving a nonlinear problem.
     volumetric_flow_m3_s = nominal_flow_kg_s / max(density_kg_m3, 1.0)
     design_velocity = max(0.35, min(2.6, velocity))
@@ -277,69 +264,101 @@ def _loop_spec(label: str, fluid: str, nominal_flow_kg_s: float, density_kg_m3: 
     )
 
 
-def _structure_specs(scope: ScopeV1, power_mw: float) -> list[StructureNodeSpec]:
+#: Representative metal temperatures (deg C) at which each structural node's properties are
+#: evaluated when no transient temperature is available. Metal properties vary enough over
+#: 300-700 C that evaluating them at the wrong end of that span is the error this whole change
+#: exists to remove, so the evaluation point is named per node rather than left implicit.
+_STRUCTURE_REFERENCE_TEMP_C: dict[str, float] = {
+    "graphite": 675.0,
+    "vessel": 650.0,
+    "hx_metal": 620.0,
+    "drain_tank_shell": 480.0,
+}
+
+
+def _structure_specs(scope: ScopeV1, power_mw: float, reference_temp_c: float | None = None) -> list[StructureNodeSpec]:
+    """Structural thermal nodes, with material properties resolved through :mod:`msr_em.properties`.
+
+    The specific heats here were previously bare literals, and the graphite one was wrong by a factor
+    of 2.4: it used 710 J/(kg K), which is the room-temperature value, for a moderator operating near
+    950 K where the Butland-Maddison evaluation gives about 1730. Because graphite is the largest
+    thermal mass in a moderated core, that single number set the core's entire heat-absorbing
+    capacity and therefore every decay-heat ride-through time this platform reported.
+
+    Masses and exchange areas remain power-law sizing fits and are still uncited; ``STATUS.md``
+    carries that as a separate open item. What changed is that the *material* properties are now
+    traceable and temperature-dependent.
+    """
     moderated = scope.design_variant.moderator != "none"
     graphite_mass = 2400.0 * max(power_mw / 10.0, 1.0) ** 0.82 if moderated else 180.0
-    graphite_allowable = 14.0 if moderated else 18.0
     vessel_mass = 1800.0 * max(power_mw / 10.0, 1.0) ** 0.78
     hx_mass = 1300.0 * max(power_mw / 10.0, 1.0) ** 0.82
     drain_shell_mass = 800.0 * max(power_mw / 10.0, 1.0) ** 0.70
+
+    def at(node_id: str) -> float:
+        return celsius(reference_temp_c if reference_temp_c is not None else _STRUCTURE_REFERENCE_TEMP_C[node_id])
+
+    graphite = solid("graphite", at("graphite"), clamp_to_range=True)
+    vessel = solid("hastelloy_n", at("vessel"), clamp_to_range=True)
+    hx_metal = solid("hastelloy_n", at("hx_metal"), clamp_to_range=True)
+    drain_metal = solid("hastelloy_n", at("drain_tank_shell"), clamp_to_range=True)
+
     return [
         StructureNodeSpec(
             node_id="graphite",
             label="Graphite / in-core structure",
             material="graphite" if moderated else "reflector structure",
             mass_kg=graphite_mass,
-            heat_capacity_j_kg_k=710.0,
-            conductivity_w_m_k=35.0 if moderated else 18.0,
+            heat_capacity_j_kg_k=graphite.specific_heat.value,
+            conductivity_w_m_k=graphite.thermal_conductivity.value if moderated else 0.5 * graphite.thermal_conductivity.value,
             thickness_m=0.12,
             exchange_area_m2=16.0 * max(power_mw / 10.0, 1.0) ** 0.5,
-            thermal_expansion_1_k=4.5e-6,
-            youngs_modulus_gpa=11.0,
-            poisson_ratio=0.18,
-            allowable_stress_mpa=graphite_allowable,
+            thermal_expansion_1_k=graphite.thermal_expansion.value,
+            youngs_modulus_gpa=graphite.youngs_modulus_gpa,
+            poisson_ratio=graphite.poisson_ratio.value,
+            allowable_stress_mpa=graphite.allowable_stress_mpa,
         ),
         StructureNodeSpec(
             node_id="vessel",
             label="Primary vessel / pipe wall",
             material="alloy_n_or_equivalent",
             mass_kg=vessel_mass,
-            heat_capacity_j_kg_k=520.0,
-            conductivity_w_m_k=18.5,
+            heat_capacity_j_kg_k=vessel.specific_heat.value,
+            conductivity_w_m_k=vessel.thermal_conductivity.value,
             thickness_m=0.035 if power_mw < 100.0 else 0.065,
             exchange_area_m2=11.0 * max(power_mw / 10.0, 1.0) ** 0.56,
-            thermal_expansion_1_k=1.25e-5,
-            youngs_modulus_gpa=180.0,
-            poisson_ratio=0.30,
-            allowable_stress_mpa=110.0 if power_mw < 100.0 else 95.0,
+            thermal_expansion_1_k=vessel.thermal_expansion.value,
+            youngs_modulus_gpa=vessel.youngs_modulus_gpa,
+            poisson_ratio=vessel.poisson_ratio.value,
+            allowable_stress_mpa=vessel.allowable_stress_mpa,
         ),
         StructureNodeSpec(
             node_id="hx_metal",
             label="Heat exchanger metal",
             material="high_temperature_nickel_alloy",
             mass_kg=hx_mass,
-            heat_capacity_j_kg_k=520.0,
-            conductivity_w_m_k=20.0,
+            heat_capacity_j_kg_k=hx_metal.specific_heat.value,
+            conductivity_w_m_k=hx_metal.thermal_conductivity.value,
             thickness_m=0.006,
             exchange_area_m2=30.0 * max(power_mw / 10.0, 1.0) ** 0.63,
-            thermal_expansion_1_k=1.30e-5,
-            youngs_modulus_gpa=175.0,
-            poisson_ratio=0.29,
-            allowable_stress_mpa=105.0,
+            thermal_expansion_1_k=hx_metal.thermal_expansion.value,
+            youngs_modulus_gpa=hx_metal.youngs_modulus_gpa,
+            poisson_ratio=hx_metal.poisson_ratio.value,
+            allowable_stress_mpa=hx_metal.allowable_stress_mpa,
         ),
         StructureNodeSpec(
             node_id="drain_tank_shell",
             label="Drain tank shell",
             material="stainless_or_alloy_shell",
             mass_kg=drain_shell_mass,
-            heat_capacity_j_kg_k=520.0,
-            conductivity_w_m_k=16.0,
+            heat_capacity_j_kg_k=drain_metal.specific_heat.value,
+            conductivity_w_m_k=drain_metal.thermal_conductivity.value,
             thickness_m=0.028,
             exchange_area_m2=18.0 * max(power_mw / 10.0, 1.0) ** 0.58,
-            thermal_expansion_1_k=1.15e-5,
-            youngs_modulus_gpa=175.0,
-            poisson_ratio=0.30,
-            allowable_stress_mpa=95.0,
+            thermal_expansion_1_k=drain_metal.thermal_expansion.value,
+            youngs_modulus_gpa=drain_metal.youngs_modulus_gpa,
+            poisson_ratio=drain_metal.poisson_ratio.value,
+            allowable_stress_mpa=drain_metal.allowable_stress_mpa,
         ),
     ]
 
@@ -375,7 +394,8 @@ def synthesize_step4_basis(scope: ScopeV1, package: PlantDesignPackage, step3_bu
         elevation_m=elevation,
         delta_t_c=55.0 if scope.design_variant.neutron_spectrum == "fast" else 45.0,
         roughness_mm=0.045,
-        has_pump=scope.design_variant.fuel_form == "circulating_liquid_fuel" or scope.design_variant.primary_configuration != "pool_integral",
+        has_pump=scope.design_variant.fuel_form == "circulating_liquid_fuel"
+        or scope.design_variant.primary_configuration != "pool_integral",
         active=True,
     )
     intermediate_active = scope.design_variant.intermediate_loop == "present"
@@ -414,31 +434,163 @@ def synthesize_step4_basis(scope: ScopeV1, package: PlantDesignPackage, step3_bu
     if drain_enabled:
         primary_inventory_kg *= 1.10
 
-    core_cap = max(2.0, 0.012 * primary_inventory_kg * primary_props.cp_j_kg_k / 1.0e6)
+    # Thermal capacity is mass x cp for every node. The salt nodes used to carry a factor of 0.012 on
+    # top of that -- 1.2 % of the inventory they were computed from -- with the loop and drain nodes
+    # then set as fractions of the result. The factor has no derivation and it is not small: it gave
+    # the core an adiabatic heat-up rate of 55.9 C/s at rated power where the inventory implies
+    # 0.67 C/s, and a time constant of 1.4 s against the 5 MW/C exchanger UA. Every transient
+    # therefore ran straight into the 3-5 C/s dT/dt clip, so the reported trace was the clip's shape
+    # rather than the reactor's. Removing the clip without removing this factor would only make the
+    # integrator faithful to the wrong model.
+    core_cap = max(2.0, primary_inventory_kg * primary_props.cp_j_kg_k / 1.0e6)
     graphite_cap = max(0.15, next(node.mass_kg * node.heat_capacity_j_kg_k for node in structures if node.node_id == "graphite") / 1.0e6)
     vessel_cap = max(0.10, next(node.mass_kg * node.heat_capacity_j_kg_k for node in structures if node.node_id == "vessel") / 1.0e6)
-    intermediate_cap = max(0.12, 0.40 * core_cap if intermediate_active else 0.18 * core_cap)
-    bop_cap = max(0.18, 0.55 * core_cap)
-    drain_cap = max(0.15, 0.45 * core_cap)
+    intermediate_inventory_kg = (
+        secondary_props.density_kg_m3 * intermediate_loop.length_m * intermediate_loop.flow_area_m2
+        if intermediate_loop is not None
+        else 0.0
+    )
+    secondary_inventory_kg = secondary_props.density_kg_m3 * 0.9 * secondary_loop.length_m * secondary_loop.flow_area_m2
+    intermediate_cap = max(0.12, intermediate_inventory_kg * secondary_props.cp_j_kg_k / 1.0e6)
+    bop_cap = max(0.18, secondary_inventory_kg * secondary_props.cp_j_kg_k / 1.0e6)
+    # The drain tank is sized to receive the entire primary charge, so once relocation is complete it
+    # holds the core's inventory and therefore the core's capacity. The previous 45 % understated it,
+    # which made the receiving node heat faster than the salt arriving in it could physically drive.
+    drain_cap = max(0.15, core_cap)
 
     ua_primary = package.simulation_defaults.primary_heat_transfer_mw_per_c * (1.00 if intermediate_active else 0.85)
     ua_intermediate = max(0.05, ua_primary * (0.72 if intermediate_active else 0.0))
-    ua_sink = package.simulation_defaults.sink_heat_transfer_mw_per_c * (0.95 if scope.design_variant.power_conversion == "rankine" else 1.10)
-    ua_core_graphite = 0.030 * nominal_power if scope.design_variant.moderator != "none" else 0.010 * nominal_power
-    ua_core_vessel = 0.016 * nominal_power
-    ua_graphite_vessel = 0.010 * nominal_power if scope.design_variant.moderator != "none" else 0.004 * nominal_power
-    ua_vessel_ambient = 0.006 * nominal_power
-    ua_drain_ambient = 0.010 * nominal_power
-    ua_plug_salt = 0.004 * nominal_power if drain_enabled else 0.0
-    ua_plug_cooler = 0.007 * nominal_power if drain_enabled else 0.0
+    ua_sink = package.simulation_defaults.sink_heat_transfer_mw_per_c * (
+        0.95 if scope.design_variant.power_conversion == "rankine" else 1.10
+    )
+
+    # Salt-side film coefficient at the nominal operating point, used to build every salt-to-solid
+    # conductance below. Evaluating it once here rather than per path is a deliberate simplification:
+    # the primary loop hydraulic diameter is the only one the synthesiser establishes, so a
+    # path-specific characteristic length would be invented rather than derived.
+    nominal_regime = _regime(primary_loop, primary_props, primary_loop.nominal_flow_kg_s, primary_loop.nominal_delta_t_c, 1.0)
+    salt_film_h = _film_coefficient(
+        float(nominal_regime["nu_mixed"]),
+        primary_props.conductivity_w_m_k,
+        primary_loop.hydraulic_diameter_m,
+    )
+    node_by_id = {node.node_id: node for node in structures}
+
+    def _solid_surface(node_id: str, area_scale: float, area_note: str) -> HeatTransferSurface:
+        """Salt-to-solid surface: convective film in series with conduction to the node mid-plane.
+
+        Half the wall thickness is used as the conduction path because the node temperature is a
+        lumped mean, so the resistance from surface to mean is the half-thickness, not the full one.
+        This is the lumped-capacitance assumption made explicit; ``STATUS.md`` still carries the
+        absence of a Biot-number check against it as an open item.
+        """
+        node = node_by_id[node_id]
+        return HeatTransferSurface(
+            area_m2=max(node.exchange_area_m2 * area_scale, 1.0e-3),
+            area_source=area_note,
+            wall_thickness_m=0.5 * node.thickness_m,
+            wall_conductivity_w_m_k=node.conductivity_w_m_k,
+            hot_side_h_w_m2_k=salt_film_h,
+            correlation="gnielinski_1976 forced convection blended to laminar Nu=4.36, in series with half-thickness wall conduction",
+        )
+
+    graphite_scale = 1.0 if scope.design_variant.moderator != "none" else 0.35
+    core_graphite_surface = _solid_surface(
+        "graphite",
+        graphite_scale,
+        "StructureNodeSpec.exchange_area_m2 power-law sizing fit (uncited), scaled for moderator presence",
+    )
+    core_vessel_surface = _solid_surface(
+        "vessel",
+        1.0,
+        "StructureNodeSpec.exchange_area_m2 power-law sizing fit (uncited)",
+    )
+    # Graphite-to-vessel is solid-to-solid: there is no fluid film, and the dominant resistance is
+    # contact plus radiation across an ill-characterised gap. Representing it as a pure conduction
+    # path through the combined half-thicknesses overstates the coupling, so an explicit contact
+    # conductance stands in for the gap and is flagged as engineering judgement, not a measurement.
+    graphite_node = node_by_id["graphite"]
+    vessel_node = node_by_id["vessel"]
+    graphite_vessel_surface = HeatTransferSurface(
+        area_m2=max(0.45 * graphite_node.exchange_area_m2 * graphite_scale, 1.0e-3),
+        area_source="fraction of the graphite exchange area facing the vessel wall (engineering judgement, uncited)",
+        wall_thickness_m=0.5 * (graphite_node.thickness_m + vessel_node.thickness_m),
+        wall_conductivity_w_m_k=0.5 * (graphite_node.conductivity_w_m_k + vessel_node.conductivity_w_m_k),
+        hot_side_h_w_m2_k=350.0,
+        cold_side_h_w_m2_k=350.0,
+        correlation="assumed contact/radiation conductance across the graphite-to-vessel gap (engineering judgement)",
+    )
+
+    ua_core_graphite = _series_ua_mw_per_k(core_graphite_surface)
+    ua_core_vessel = _series_ua_mw_per_k(core_vessel_surface)
+    ua_graphite_vessel = _series_ua_mw_per_k(graphite_vessel_surface)
+
+    # The heat exchangers are sized rather than measured: the area that satisfies the design duty at
+    # the design log-mean temperature difference is back-calculated, then UA is rebuilt from it. That
+    # keeps UA numerically equal to the design intent while still making it the product of an area and
+    # a coefficient, which is what makes it dimensionally meaningful.
+    def _sized_surface(ua_mw_per_k: float, label: str) -> HeatTransferSurface:
+        overall_u = 1.0 / (2.0 / max(salt_film_h, 1.0) + 0.006 / max(node_by_id["hx_metal"].conductivity_w_m_k, 1.0))
+        area = max(ua_mw_per_k * 1.0e6 / max(overall_u, 1.0), 1.0e-3)
+        return HeatTransferSurface(
+            area_m2=area,
+            area_source=f"back-calculated from the {label} design duty as A = UA / U, with U from the salt-side correlation and tube wall",
+            wall_thickness_m=0.006,
+            wall_conductivity_w_m_k=node_by_id["hx_metal"].conductivity_w_m_k,
+            hot_side_h_w_m2_k=salt_film_h,
+            cold_side_h_w_m2_k=salt_film_h,
+            correlation="gnielinski_1976 on both sides with the tube wall in series",
+        )
 
     heat_paths = [
-        HeatTransferPath(path_id="core_to_graphite", hot_side="core_salt", cold_side="graphite", ua_mw_per_k=ua_core_graphite, note="Conjugate salt-to-graphite exchange."),
-        HeatTransferPath(path_id="core_to_vessel", hot_side="core_salt", cold_side="vessel", ua_mw_per_k=ua_core_vessel, note="Primary salt to structural metal."),
-        HeatTransferPath(path_id="graphite_to_vessel", hot_side="graphite", cold_side="vessel", ua_mw_per_k=ua_graphite_vessel, note="Internal conduction and contact resistance lump."),
-        HeatTransferPath(path_id="primary_to_intermediate", hot_side="primary_loop", cold_side="intermediate_loop" if intermediate_active else "bop_loop", ua_mw_per_k=ua_primary, note="Primary heat exchanger duty basis."),
-        HeatTransferPath(path_id="intermediate_to_bop", hot_side="intermediate_loop", cold_side="bop_loop", ua_mw_per_k=ua_intermediate, note="Intermediate to power-conversion interface."),
-        HeatTransferPath(path_id="bop_to_sink", hot_side="bop_loop", cold_side="ultimate_sink", ua_mw_per_k=ua_sink, note="Ultimate heat rejection path."),
+        HeatTransferPath(
+            path_id="core_to_graphite",
+            hot_side="core_salt",
+            cold_side="graphite",
+            ua_mw_per_k=ua_core_graphite,
+            note="Conjugate salt-to-graphite exchange, UA = U*A from the salt-side correlation and wall conduction.",
+            surface=core_graphite_surface,
+        ),
+        HeatTransferPath(
+            path_id="core_to_vessel",
+            hot_side="core_salt",
+            cold_side="vessel",
+            ua_mw_per_k=ua_core_vessel,
+            note="Primary salt to structural metal, UA = U*A.",
+            surface=core_vessel_surface,
+        ),
+        HeatTransferPath(
+            path_id="graphite_to_vessel",
+            hot_side="graphite",
+            cold_side="vessel",
+            ua_mw_per_k=ua_graphite_vessel,
+            note="Solid-to-solid conduction with an assumed contact conductance across the gap.",
+            surface=graphite_vessel_surface,
+        ),
+        HeatTransferPath(
+            path_id="primary_to_intermediate",
+            hot_side="primary_loop",
+            cold_side="intermediate_loop" if intermediate_active else "bop_loop",
+            ua_mw_per_k=ua_primary,
+            note="Primary heat exchanger duty basis.",
+            surface=_sized_surface(ua_primary, "primary heat exchanger"),
+        ),
+        HeatTransferPath(
+            path_id="intermediate_to_bop",
+            hot_side="intermediate_loop",
+            cold_side="bop_loop",
+            ua_mw_per_k=ua_intermediate,
+            note="Intermediate to power-conversion interface.",
+            surface=_sized_surface(ua_intermediate, "intermediate heat exchanger"),
+        ),
+        HeatTransferPath(
+            path_id="bop_to_sink",
+            hot_side="bop_loop",
+            cold_side="ultimate_sink",
+            ua_mw_per_k=ua_sink,
+            note="Ultimate heat rejection path.",
+            surface=_sized_surface(ua_sink, "ultimate heat sink"),
+        ),
     ]
     notes = [
         "Step 4 uses a reduced-order lumped-parameter network for salts, structures, and balance-of-plant interfaces.",
@@ -451,7 +603,7 @@ def synthesize_step4_basis(scope: ScopeV1, package: PlantDesignPackage, step3_bu
             peak_flux = float(step3_bundle.state_point.peak_flux_n_cm2_s)
             peaking = peak_flux / max(mean_flux, 1.0)
             notes.append(f"Step 3 state point provided a flux-peaking ratio of {peaking:.2f} for screening thermal hot-spot sensitivity.")
-        except Exception:  # noqa: BLE001
+        except Exception:
             notes.append("Step 3 bundle was present but not used for direct initialization due to missing state-point fields.")
 
     return Step4DesignBasis(
@@ -516,7 +668,9 @@ def _initial_state(basis: Step4DesignBasis, config: Step4Config) -> _State:
         bop = basis.ultimate_sink_temp_c + 15.0
         freeze = basis.freeze_plug_hold_temp_c
         primary_flow = basis.primary_loop.nominal_flow_kg_s * 0.18
-        intermediate_flow = (basis.intermediate_loop.nominal_flow_kg_s if basis.intermediate_loop else basis.secondary_loop.nominal_flow_kg_s) * 0.10
+        intermediate_flow = (
+            basis.intermediate_loop.nominal_flow_kg_s if basis.intermediate_loop else basis.secondary_loop.nominal_flow_kg_s
+        ) * 0.10
         secondary_flow = basis.secondary_loop.nominal_flow_kg_s * 0.10
         line_solid = 0.40
         power_frac = 0.0
@@ -528,7 +682,9 @@ def _initial_state(basis: Step4DesignBasis, config: Step4Config) -> _State:
         bop = basis.ultimate_sink_temp_c + 20.0
         freeze = basis.solidus_c - 8.0
         primary_flow = basis.primary_loop.nominal_flow_kg_s * 0.08
-        intermediate_flow = (basis.intermediate_loop.nominal_flow_kg_s if basis.intermediate_loop else basis.secondary_loop.nominal_flow_kg_s) * 0.08
+        intermediate_flow = (
+            basis.intermediate_loop.nominal_flow_kg_s if basis.intermediate_loop else basis.secondary_loop.nominal_flow_kg_s
+        ) * 0.08
         secondary_flow = basis.secondary_loop.nominal_flow_kg_s * 0.08
         line_solid = 0.65
         power_frac = 0.0
@@ -573,33 +729,152 @@ def _initial_state(basis: Step4DesignBasis, config: Step4Config) -> _State:
     )
 
 
+#: Multi-group decay-heat representation, ``sum(alpha_i * exp(-t / tau_i))``.
+#:
+#: The previous form was ``0.012 + 0.055 exp(-t/350) + 0.010 exp(-t/4000)``. Its leading term is a
+#: constant, so the modelled decay heat never fell below 1.2 % of rated power no matter how long the
+#: reactor had been shut down. Every long-duration passive-cooling result was therefore computed
+#: against a heat source roughly 2.5x too large at one day and unboundedly too large after that.
+#:
+#: These coefficients are a non-negative least-squares fit, weighted on relative error, to
+#: fission-product decay power after equilibrium irradiation at the anchor points below. The time
+#: constants are fixed on a decade ladder and only the amplitudes are fitted, so that no group can
+#: migrate to an unphysical time scale during refitting.
+#:
+#:     t (s):        1       10      100     1000    3600    86400   604800  2592000
+#:     P/P0:    0.0620   0.0455   0.0325  0.0215  0.0150   0.0052   0.0035   0.0018
+#:
+#: Worst-case residual is 7.9 % (at one week); the fit is within 5 % at every other anchor. This is
+#: a fit to tabulated values, NOT the ANSI/ANS-5.1 23-group standard itself, and it carries no
+#: actinide or structural-activation contribution. ``STATUS.md`` records it as unvalidated rather
+#: than benchmarked for exactly that reason.
+_DECAY_HEAT_GROUPS: tuple[tuple[float, float], ...] = (
+    (0.0234456, 1.0),
+    (0.0174669, 15.0),
+    (0.0103093, 200.0),
+    (0.0169836, 3000.0),
+    (0.0043631, 40000.0),
+    (0.0028891, 500000.0),
+    (0.0025466, 8000000.0),
+)
+
+#: Reynolds number at which pipe flow is taken to stop being laminar, and the number at which it is
+#: taken to be fully turbulent. Between them both correlations are blended linearly, which is the
+#: transition treatment Gnielinski recommends. The pre-P2 code switched at 2300 with no blend and
+#: jumped by more than a factor of three, so a loop drifting across the transition during a
+#: coastdown produced a step change in cooling that no physical system exhibits.
+_RE_LAMINAR: float = 2300.0
+_RE_TURBULENT: float = 1.0e4
+
+#: Fully developed laminar Nusselt number for a circular duct at uniform wall heat flux.
+_NU_LAMINAR: float = 4.36
+
+
 def _decay_heat_fraction(time_after_trip_s: float) -> float:
-    time_after_trip_s = max(0.0, time_after_trip_s)
-    return 0.012 + 0.055 * exp(-time_after_trip_s / 350.0) + 0.010 * exp(-time_after_trip_s / 4000.0)
+    """Fission-product decay power as a fraction of rated thermal power, ``t`` seconds after trip."""
+    elapsed = max(0.0, float(time_after_trip_s))
+    return float(sum(alpha * exp(-elapsed / tau) for alpha, tau in _DECAY_HEAT_GROUPS))
 
 
-def _friction_factor(reynolds: float) -> float:
-    re = max(abs(reynolds), 1.0)
-    if re < 2300.0:
-        return 64.0 / re
-    return 0.3164 / re**0.25
+def _friction_factor(reynolds: float, roughness_mm: float = 0.0, diameter_m: float = 0.0) -> float:
+    """Darcy friction factor, using Haaland (1983) in the turbulent branch.
+
+    ``roughness_mm`` and ``diameter_m`` are now consumed. ``HydraulicLoopSpec.roughness_mm`` was
+    populated by the synthesiser and then never read, so surface finish could not influence pressure
+    drop at all: an as-cast pipe and an electropolished one predicted identical pumping power.
+
+    Haaland is an explicit approximation to the implicit Colebrook-White equation, chosen over
+    Colebrook because it needs no iteration and agrees with it to within about 2 % across the whole
+    turbulent range -- far inside the uncertainty of the salt viscosity that feeds Re. Both branches
+    are blended across the transition band so the factor is continuous.
+    """
+    re = max(abs(float(reynolds)), 1.0)
+    laminar = 64.0 / re
+
+    def turbulent(re_value: float) -> float:
+        relative_roughness = 0.0
+        if diameter_m > 0.0 and roughness_mm > 0.0:
+            relative_roughness = (roughness_mm / 1000.0) / diameter_m
+        inner = (6.9 / re_value) + (relative_roughness / 3.7) ** 1.11
+        # Haaland: 1/sqrt(f) = -1.8 log10[ 6.9/Re + (eps/3.7D)^1.11 ]
+        root = -1.8 * log10(max(inner, 1.0e-300))
+        if root <= 0.0:  # only reachable for absurd roughness; fall back to the fully-rough limit
+            return 0.1
+        return float(1.0 / root**2)
+
+    if re <= _RE_LAMINAR:
+        return float(laminar)
+    if re >= _RE_TURBULENT:
+        return turbulent(re)
+    weight = (re - _RE_LAMINAR) / (_RE_TURBULENT - _RE_LAMINAR)
+    return float((1.0 - weight) * (64.0 / _RE_LAMINAR) + weight * turbulent(_RE_TURBULENT))
 
 
 def _nusselt_forced(re: float, pr: float) -> float:
-    if re < 2300.0:
-        return 4.36
-    re_eff = max(min(re, 1.0e8), 1.0)
-    pr_eff = max(min(pr, 25.0), 0.7)
-    return 0.023 * re_eff**0.8 * pr_eff**0.4
+    """Forced-convection Nusselt number: laminar value, Gnielinski (1976), or a blend of the two.
+
+    Two defects are fixed here.
+
+    The Prandtl clamp is gone. The old form clamped ``Pr`` into ``[0.7, 25]`` before raising it to a
+    power, which meant FLiBe near the top of its range and any low-Pr fluid at the bottom both
+    silently returned the clamp value instead of a number that responded to the input.
+
+    Dittus-Boelter is replaced by Gnielinski, which is built on the friction factor and is accurate
+    to roughly 10 % over ``0.5 < Pr < 2000`` against Dittus-Boelter's ~25 % over a narrower band.
+    Molten salts sit at ``Pr`` of 10-25, near the edge of where Dittus-Boelter was ever fitted, so
+    this is the correlation that actually applies to the fluid in question.
+    """
+    reynolds = max(abs(float(re)), 1.0)
+    prandtl = max(float(pr), 1.0e-4)
+
+    def gnielinski(re_value: float) -> float:
+        friction = _friction_factor(max(re_value, _RE_TURBULENT))
+        numerator = (friction / 8.0) * (re_value - 1000.0) * prandtl
+        denominator = 1.0 + 12.7 * sqrt(friction / 8.0) * (prandtl ** (2.0 / 3.0) - 1.0)
+        if denominator <= 0.0:
+            return _NU_LAMINAR
+        return max(_NU_LAMINAR, numerator / denominator)
+
+    if reynolds <= _RE_LAMINAR:
+        return _NU_LAMINAR
+    if reynolds >= _RE_TURBULENT:
+        return gnielinski(min(reynolds, 5.0e6))
+    weight = (reynolds - _RE_LAMINAR) / (_RE_TURBULENT - _RE_LAMINAR)
+    return float((1.0 - weight) * _NU_LAMINAR + weight * gnielinski(_RE_TURBULENT))
 
 
 def _nusselt_natural(ra: float, pr: float) -> float:
-    ra_eff = max(min(ra, 1.0e18), 1.0)
-    pr_eff = max(min(pr, 25.0), 0.1)
-    return max(1.0, 0.13 * (ra_eff * pr_eff) ** (1.0 / 3.0))
+    """Natural-convection Nusselt number from Churchill and Chu (1975), all-Rayleigh form.
+
+    The previous expression was ``0.13 * (Ra * Pr)**(1/3)``. Since ``Ra = Gr * Pr`` already contains
+    the Prandtl number, that multiplied by ``Pr`` a second time and inflated the natural-convection
+    coefficient for FLiBe (``Pr ~ 20``) by roughly 2.7x. Because natural circulation is the credited
+    passive heat-removal mechanism after a pump trip, that error ran in the optimistic direction on
+    exactly the transient where being wrong matters most.
+
+    In the correct form the residual ``Pr`` dependence at fixed ``Ra`` is weak, which is the physical
+    signature that ``Pr`` is being applied once.
+    """
+    rayleigh = max(min(float(ra), 1.0e18), 1.0)
+    prandtl = max(float(pr), 1.0e-4)
+    pr_factor = (1.0 + (0.492 / prandtl) ** (9.0 / 16.0)) ** (8.0 / 27.0)
+    nusselt = (0.825 + 0.387 * rayleigh ** (1.0 / 6.0) / pr_factor) ** 2
+    return max(1.0, float(nusselt))
 
 
-def _regime(loop: HydraulicLoopSpec, props: SaltPropertyState, flow_kg_s: float, delta_t_c: float, pressure_loss_multiplier: float) -> dict[str, float | str]:
+def _film_coefficient(nusselt: float, conductivity_w_m_k: float, length_m: float) -> float:
+    """``h = Nu k / L``. Present so the dimensional step from Nusselt number to W/(m2 K) is named."""
+    return float(nusselt * max(conductivity_w_m_k, 1.0e-6) / max(length_m, 1.0e-4))
+
+
+def _series_ua_mw_per_k(surface: HeatTransferSurface) -> float:
+    """Assemble ``UA`` in MW/K from a surface's resistance network."""
+    return float(surface.overall_u_w_m2_k * surface.area_m2 / 1.0e6)
+
+
+def _regime(
+    loop: HydraulicLoopSpec, props: SaltPropertyState, flow_kg_s: float, delta_t_c: float, pressure_loss_multiplier: float
+) -> dict[str, float | str]:
     rho = props.density_kg_m3
     mu = props.viscosity_pa_s
     area = max(loop.flow_area_m2, 1e-6)
@@ -611,7 +886,7 @@ def _regime(loop: HydraulicLoopSpec, props: SaltPropertyState, flow_kg_s: float,
     grashof = min(grashof, 1.0e18)
     rayleigh = min(grashof * props.prandtl, 1.0e18)
     richardson = min(grashof / max(reynolds**2, 1.0), 1.0e12)
-    ff = _friction_factor(reynolds)
+    ff = _friction_factor(reynolds, loop.roughness_mm, diameter)
     nu_forced = _nusselt_forced(reynolds, props.prandtl)
     nu_natural = _nusselt_natural(rayleigh, props.prandtl)
     nu_mixed = (nu_forced**3 + nu_natural**3) ** (1.0 / 3.0)
@@ -646,15 +921,34 @@ def _natural_circulation_flow(loop: HydraulicLoopSpec, props: SaltPropertyState,
     density = props.density_kg_m3
     buoyancy = density * G_M_S2 * props.thermal_expansion_1_k * delta_t_c * max(loop.elevation_change_m, 0.1)
     re_guess = max(400.0, density * 0.2 * loop.hydraulic_diameter_m / max(props.viscosity_pa_s, 1e-6))
-    ff = _friction_factor(re_guess)
+    ff = _friction_factor(re_guess, loop.roughness_mm, loop.hydraulic_diameter_m)
     loss_coeff = max(0.6, (ff * loop.length_m / max(loop.hydraulic_diameter_m, 1e-6) + 2.5) * multiplier)
     velocity = sqrt(max(2.0 * buoyancy / max(density * loss_coeff, 1e-9), 0.0))
     return density * loop.flow_area_m2 * velocity
 
 
-def _flow_target(loop: HydraulicLoopSpec, props: SaltPropertyState, state: _State, config: Step4Config, scenario_data: dict[str, float], delta_t_c: float) -> tuple[float, dict[str, float | str]]:
-    loop_regime = _regime(loop, props, max(state.primary_flow_kg_s if loop.loop_id == "primary_loop" else state.secondary_flow_kg_s if loop.loop_id == "balance_of_plant_loop" else state.intermediate_flow_kg_s, 1e-6), delta_t_c, config.hydraulics.pressure_loss_multiplier)
-    natural = _natural_circulation_flow(loop, props, delta_t_c, config.hydraulics.pressure_loss_multiplier) if config.hydraulics.enable_natural_circulation else 0.0
+def _flow_target(
+    loop: HydraulicLoopSpec, props: SaltPropertyState, state: _State, config: Step4Config, scenario_data: dict[str, float], delta_t_c: float
+) -> tuple[float, dict[str, float | str]]:
+    loop_regime = _regime(
+        loop,
+        props,
+        max(
+            state.primary_flow_kg_s
+            if loop.loop_id == "primary_loop"
+            else state.secondary_flow_kg_s
+            if loop.loop_id == "balance_of_plant_loop"
+            else state.intermediate_flow_kg_s,
+            1e-6,
+        ),
+        delta_t_c,
+        config.hydraulics.pressure_loss_multiplier,
+    )
+    natural = (
+        _natural_circulation_flow(loop, props, delta_t_c, config.hydraulics.pressure_loss_multiplier)
+        if config.hydraulics.enable_natural_circulation
+        else 0.0
+    )
     forced = loop.nominal_flow_kg_s * scenario_data.get("pump_availability", 1.0)
     flow_target = sqrt(max(forced, 0.0) ** 2 + max(natural, 0.0) ** 2)
     flow_target *= max(0.03, (1.0 - state.line_solid_frac) ** 2)
@@ -663,7 +957,9 @@ def _flow_target(loop: HydraulicLoopSpec, props: SaltPropertyState, state: _Stat
     return flow_target, loop_regime
 
 
-def _scenario_effects(basis: Step4DesignBasis, config: Step4Config, state: _State, time_s: float, event_log: list[dict[str, Any]]) -> dict[str, float | bool]:
+def _scenario_effects(
+    basis: Step4DesignBasis, config: Step4Config, state: _State, time_s: float, event_log: list[dict[str, Any]]
+) -> dict[str, float | bool]:
     scenario = config.thermal.scenario
     event_time = config.thermal.event_time_s
     after = max(0.0, time_s - event_time)
@@ -696,7 +992,7 @@ def _scenario_effects(basis: Step4DesignBasis, config: Step4Config, state: _Stat
         _mark_once(state, event_log, "lofc", time_s, "Loss of forced circulation initiated")
     elif scenario == "loss_of_heat_sink" and time_s >= event_time:
         sink_availability = max(0.05, exp(-after / 180.0))
-        manual_trip = True if after > 45.0 else False
+        manual_trip = after > 45.0
         _mark_once(state, event_log, "loss_of_heat_sink", time_s, "Heat sink degradation initiated")
     elif scenario == "heat_exchanger_tube_leak" and time_s >= event_time:
         sink_availability = max(0.20, 1.0 - config.thermal.tube_leak_severity * (1.0 - exp(-after / 60.0)))
@@ -755,12 +1051,110 @@ def _cap_mw(value: float, limit_mw: float) -> float:
     return _clip(value, -abs(limit_mw), abs(limit_mw))
 
 
-def _cap_temp_step(delta_c: float, dt_s: float, rate_limit_c_per_s: float) -> float:
-    limit = max(1.0, rate_limit_c_per_s * max(dt_s, 1e-6))
-    return _clip(delta_c, -limit, limit)
+def _saturating_link(k_mw_per_c: float, delta_c: float, limit_mw: float) -> tuple[float, float]:
+    """Linearise a conductance whose flux saturates, as ``(conductance, constant_source_mw)``.
+
+    Below the limit the link is a plain conductance ``k`` with no source. Above it the flux is
+    constant, so its derivative with respect to temperature is zero and it belongs in the source term
+    rather than in the matrix.
+
+    Splitting it this way rather than folding the capped flux into an effective ``ua = q / delta``
+    is not cosmetic. The effective-conductance form reproduces the flux at the current ``delta`` but
+    gets its *slope* wrong, and an implicit step is built from the slope. For the freeze plug the two
+    forms give different equilibria: the effective-conductance form settles at 446 C, below the
+    470 C liquidus, so the plug never melts and no drain-down scenario can ever complete. The
+    correct linearisation settles at 591 C, which is where the saturated flux balance actually lies.
+    """
+    raw = k_mw_per_c * delta_c
+    if abs(raw) <= abs(limit_mw):
+        return k_mw_per_c, 0.0
+    return 0.0, copysign(abs(limit_mw), raw)
 
 
-def run_step4_analysis(scope: ScopeV1, package: PlantDesignPackage, config: Step4Config | None = None, step3_bundle: Any | None = None, _basis: Any | None = None) -> Step4ExecutionBundle:
+#: Fixed node ordering for the implicit thermal solve. Named rather than positional because the
+#: conductance and source lists below index into it, and a silent reordering would move heat between
+#: the wrong components while still conserving energy — a failure that no closure check would catch.
+_THERMAL_NODES: tuple[str, ...] = ("core", "graphite", "vessel", "intermediate", "bop", "drain")
+_NODE_INDEX: dict[str, int] = {name: index for index, name in enumerate(_THERMAL_NODES)}
+
+
+def _implicit_thermal_step(
+    *,
+    capacities_mj_per_c: dict[str, float],
+    temps_c: dict[str, float],
+    internal_ua_mw_per_c: list[tuple[str, str, float]],
+    boundary_ua_mw_per_c: list[tuple[str, float, float]],
+    sources_mw: dict[str, float],
+    dt_s: float,
+) -> dict[str, float]:
+    """One backward-Euler step of the six-node thermal network. Returns the new temperatures.
+
+    Replaces the explicit update that this engine used before P3, together with the ``dT/dt`` clips
+    of 3-5 C/s that were needed to stop it diverging. Those clips were the reason energy closure
+    could not be enforced: the update they produced was not the update the flux balance described, so
+    the two disagreed by whatever the clip had removed.
+
+    Two properties make the enforcement possible, and both come from the assembly rather than from
+    tuning:
+
+    *Unconditional stability.* Backward Euler on a symmetric negative-semidefinite conductance
+    operator is stable at every ``dt``. The binding constraint before was the smallest node time
+    constant — the intermediate loop at ``0.12 MJ/C`` against a heat-exchanger ``UA`` of order
+    ``0.2 MW/C`` gives ``2C/UA = 1.2 s``, marginal against the ``dt = 1.0 s`` the app runs. Implicit
+    integration removes the constraint instead of clipping its consequences.
+
+    *Exact energy closure.* Internal conductances are entered symmetrically, so the off-diagonal
+    contributions cancel in the row sum and the internal network moves energy without creating it.
+    Summing the nodal balances leaves ``sum(C dT/dt) = sources - boundary losses`` as an algebraic
+    identity, to linear-solve precision. ``run_step4_analysis`` then derives its reported fluxes from
+    the *solved* temperatures rather than from the pre-step ones, so the reported balance is the
+    balance that was actually integrated.
+
+    Parameters
+    ----------
+    internal_ua_mw_per_c:
+        ``(node_a, node_b, UA)`` triples in MW/C. Applied symmetrically.
+    boundary_ua_mw_per_c:
+        ``(node, UA, boundary_temp_c)`` triples for couplings to a fixed temperature — ambient, the
+        ultimate heat sink. These are where energy legitimately leaves the network.
+    sources_mw:
+        Signed net generation per node in MW: fission, decay heat, trace heating, and the advective
+        core-to-drain relocation entered as a matched sink/source pair so that it, too, conserves.
+    """
+    n = len(_THERMAL_NODES)
+    capacity = np.array([max(capacities_mj_per_c[name], 1.0e-6) for name in _THERMAL_NODES], dtype=float)
+    old = np.array([temps_c[name] for name in _THERMAL_NODES], dtype=float)
+
+    conductance = np.zeros((n, n), dtype=float)
+    for node_a, node_b, ua in internal_ua_mw_per_c:
+        if ua <= 0.0:
+            continue
+        i, j = _NODE_INDEX[node_a], _NODE_INDEX[node_b]
+        conductance[i, j] -= ua
+        conductance[j, i] -= ua
+        conductance[i, i] += ua
+        conductance[j, j] += ua
+
+    rhs = capacity / dt_s * old + np.array([sources_mw.get(name, 0.0) for name in _THERMAL_NODES], dtype=float)
+    for node, ua, boundary_temp in boundary_ua_mw_per_c:
+        if ua <= 0.0:
+            continue
+        index = _NODE_INDEX[node]
+        conductance[index, index] += ua
+        rhs[index] += ua * boundary_temp
+
+    matrix = np.diag(capacity / dt_s) + conductance
+    solved = np.linalg.solve(matrix, rhs)
+    return {name: float(solved[index]) for index, name in enumerate(_THERMAL_NODES)}
+
+
+def run_step4_analysis(
+    scope: ScopeV1,
+    package: PlantDesignPackage,
+    config: Step4Config | None = None,
+    step3_bundle: Any | None = None,
+    _basis: Any | None = None,
+) -> Step4ExecutionBundle:
     config = config or build_step4_default_config(scope)
     basis = _basis if _basis is not None else synthesize_step4_basis(scope, package, step3_bundle=step3_bundle)
     state = _initial_state(basis, config)
@@ -799,7 +1193,10 @@ def run_step4_analysis(scope: ScopeV1, package: PlantDesignPackage, config: Step
                 state.trip_latched = True
                 state.trip_time_s = time_s
                 _append_event(event_log, time_s, "High core temperature trip")
-            elif state.primary_flow_kg_s < package.simulation_defaults.trip_low_primary_flow_frac * basis.primary_loop.nominal_flow_kg_s and time_s > config.thermal.event_time_s + 10.0:
+            elif (
+                state.primary_flow_kg_s < package.simulation_defaults.trip_low_primary_flow_frac * basis.primary_loop.nominal_flow_kg_s
+                and time_s > config.thermal.event_time_s + 10.0
+            ):
                 state.trip_latched = True
                 state.trip_time_s = time_s
                 _append_event(event_log, time_s, "Low primary flow trip")
@@ -818,9 +1215,19 @@ def run_step4_analysis(scope: ScopeV1, package: PlantDesignPackage, config: Step
             {"pump_availability": float(scenario_data["pump_availability"])},
             delta_t_primary,
         )
-        intermediate_target = primary_target if basis.intermediate_loop is None else basis.intermediate_loop.nominal_flow_kg_s * float(scenario_data["pump_availability"])
+        intermediate_target = (
+            primary_target
+            if basis.intermediate_loop is None
+            else basis.intermediate_loop.nominal_flow_kg_s * float(scenario_data["pump_availability"])
+        )
         if basis.intermediate_loop is not None and config.hydraulics.enable_natural_circulation:
-            intermediate_target = sqrt(intermediate_target**2 + _natural_circulation_flow(basis.intermediate_loop, secondary_props, delta_t_primary * 0.7, config.hydraulics.pressure_loss_multiplier) ** 2)
+            intermediate_target = sqrt(
+                intermediate_target**2
+                + _natural_circulation_flow(
+                    basis.intermediate_loop, secondary_props, delta_t_primary * 0.7, config.hydraulics.pressure_loss_multiplier
+                )
+                ** 2
+            )
         secondary_target, secondary_regime = _flow_target(
             basis.secondary_loop,
             secondary_props,
@@ -839,55 +1246,98 @@ def run_step4_analysis(scope: ScopeV1, package: PlantDesignPackage, config: Step
         state.intermediate_flow_kg_s = max(0.0, state.intermediate_flow_kg_s)
         state.secondary_flow_kg_s = max(0.0, state.secondary_flow_kg_s)
 
-        if not state.natural_circ_established and float(scenario_data["pump_availability"]) < 0.10 and state.primary_flow_kg_s > 0.18 * basis.primary_loop.nominal_flow_kg_s:
+        if (
+            not state.natural_circ_established
+            and float(scenario_data["pump_availability"]) < 0.10
+            and state.primary_flow_kg_s > 0.18 * basis.primary_loop.nominal_flow_kg_s
+        ):
             state.natural_circ_established = True
             _append_event(event_log, time_s, "Natural circulation established")
 
         flow_frac_primary = state.primary_flow_kg_s / max(basis.primary_loop.nominal_flow_kg_s, 1e-9)
-        flow_frac_intermediate = state.intermediate_flow_kg_s / max((basis.intermediate_loop.nominal_flow_kg_s if basis.intermediate_loop else basis.primary_loop.nominal_flow_kg_s), 1e-9)
+        flow_frac_intermediate = state.intermediate_flow_kg_s / max(
+            (basis.intermediate_loop.nominal_flow_kg_s if basis.intermediate_loop else basis.primary_loop.nominal_flow_kg_s), 1e-9
+        )
         flow_frac_secondary = state.secondary_flow_kg_s / max(basis.secondary_loop.nominal_flow_kg_s, 1e-9)
 
         primary_ua = next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "primary_to_intermediate")
         intermediate_ua = next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "intermediate_to_bop")
         sink_ua = next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "bop_to_sink")
-        primary_ua *= max(0.15, flow_frac_primary**0.75) * max(0.10, 1.0 - config.hydraulics.fouling_fraction - float(scenario_data["leak_penalty"]) * 0.25)
+        primary_ua *= max(0.15, flow_frac_primary**0.75) * max(
+            0.10, 1.0 - config.hydraulics.fouling_fraction - float(scenario_data["leak_penalty"]) * 0.25
+        )
         intermediate_ua *= max(0.10, flow_frac_intermediate**0.80) if basis.intermediate_loop is not None else 0.0
         sink_ua *= max(0.08, flow_frac_secondary**0.85) * max(0.05, float(scenario_data["sink_availability"]))
 
         power_scale = basis.nominal_power_mwth
-        q_core_graphite = _cap_mw(
-            next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "core_to_graphite") * (state.core_temp_c - state.graphite_temp_c),
-            0.55 * power_scale,
+        ua_core_graphite = next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "core_to_graphite")
+        ua_core_vessel = next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "core_to_vessel")
+        ua_graphite_vessel = next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "graphite_to_vessel")
+        # The two ambient-loss conductances remain proportional to rated power, which has the same
+        # dimensional problem as the pre-P2 exchanger UA: a reactor rated at twice the power does not
+        # lose twice the heat through an unchanged insulated vessel. They are left here because
+        # replacing them needs an outer-surface area and an insulation thickness that the synthesiser
+        # does not yet establish. STATUS.md carries this as an open item rather than as fixed.
+        ua_vessel_ambient = 0.006 * power_scale
+        ua_drain_ambient = 0.010 * power_scale
+
+        # One-way couplings are gated on the pre-step temperatures. Deciding the direction explicitly
+        # and then solving the resulting linear system is an operator split: within a step the
+        # exchanger cannot reverse, which matters only when a temperature difference crosses zero
+        # during the step, and there it costs at most one step of lag. The alternative — carrying
+        # max(dT, 0) into the solve — makes the system non-linear and reintroduces the iteration the
+        # implicit step exists to avoid.
+        primary_ua_active = primary_ua if state.core_temp_c > state.intermediate_temp_c else 0.0
+        intermediate_ua_active = intermediate_ua if state.intermediate_temp_c > state.bop_temp_c else 0.0
+        sink_ua_active = sink_ua if state.bop_temp_c > config.thermal.ultimate_sink_temp_c else 0.0
+        vessel_ambient_ua_active = ua_vessel_ambient if state.vessel_temp_c > config.thermal.ambient_temp_c else 0.0
+        drain_ambient_ua_active = ua_drain_ambient if state.drain_tank_temp_c > config.thermal.ambient_temp_c else 0.0
+        if basis.intermediate_loop is None:
+            # With no intermediate loop the core rejects straight to the balance of plant, and the
+            # intermediate node carries no conductance and no source, so it holds its temperature.
+            primary_ua_active = primary_ua if state.core_temp_c > state.bop_temp_c else 0.0
+            intermediate_ua_active = 0.0
+
+        # Provisional flux, needed by the line-plugging check below, which runs before the thermal
+        # solve. Recomputed from the solved temperatures afterwards so that the reported balance is
+        # the one that was integrated.
+        q_primary_to_intermediate = primary_ua_active * max(
+            state.core_temp_c - (state.intermediate_temp_c if basis.intermediate_loop is not None else state.bop_temp_c), 0.0
         )
-        q_core_vessel = _cap_mw(
-            next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "core_to_vessel") * (state.core_temp_c - state.vessel_temp_c),
-            0.35 * power_scale,
-        )
-        q_graphite_vessel = _cap_mw(
-            next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "graphite_to_vessel") * (state.graphite_temp_c - state.vessel_temp_c),
-            0.25 * power_scale,
-        )
-        q_primary_to_intermediate = _cap_mw(primary_ua * max(state.core_temp_c - state.intermediate_temp_c, 0.0), 1.10 * power_scale)
-        q_intermediate_to_bop = _cap_mw(
-            (intermediate_ua * max(state.intermediate_temp_c - state.bop_temp_c, 0.0)) if basis.intermediate_loop is not None else q_primary_to_intermediate,
-            1.05 * power_scale,
-        )
-        q_bop_to_sink = _cap_mw(sink_ua * max(state.bop_temp_c - config.thermal.ultimate_sink_temp_c, 0.0), 1.05 * power_scale)
-        q_vessel_to_ambient = _cap_mw(0.006 * power_scale * max(state.vessel_temp_c - config.thermal.ambient_temp_c, 0.0), 0.10 * power_scale)
-        q_drain_to_ambient = _cap_mw(0.010 * power_scale * max(state.drain_tank_temp_c - config.thermal.ambient_temp_c, 0.0), 0.12 * power_scale)
         q_startup_heater = _cap_mw(float(scenario_data["heater_power_mw"]), 0.08 * power_scale)
 
         # Freeze plug and line state updates.
-        plug_cooling_target = basis.freeze_plug_hold_temp_c if bool(scenario_data["plug_cooling_on"]) else config.thermal.ambient_temp_c + 20.0
-        q_plug_from_salt = _cap_mw(0.0045 * power_scale * (state.core_temp_c - state.freeze_plug_temp_c), 0.05 * power_scale)
-        if config.thermal.scenario == "freeze_plug_drain_down" and time_s >= config.thermal.event_time_s:
-            q_plug_from_salt += 0.010 * power_scale
+        plug_cooling_target = (
+            basis.freeze_plug_hold_temp_c if bool(scenario_data["plug_cooling_on"]) else config.thermal.ambient_temp_c + 20.0
+        )
+        plug_heat_capacity = max(0.04 * basis.core_heat_capacity_mj_per_c, 1.0e-6)
         passive_cooling_factor = 1.0 if bool(scenario_data["plug_cooling_on"]) else 0.18
-        q_plug_to_cooler = _cap_mw(passive_cooling_factor * 0.007 * power_scale * max(state.freeze_plug_temp_c - plug_cooling_target, 0.0), 0.05 * power_scale)
-        plug_heat_capacity = 0.04 * basis.core_heat_capacity_mj_per_c
-        dplug = (q_plug_from_salt - q_plug_to_cooler + q_startup_heater) / max(plug_heat_capacity, 1e-6) * config.thermal.dt_s
-        dplug = _cap_temp_step(dplug, config.thermal.dt_s, 2.5)
-        state.freeze_plug_temp_c = _clip(state.freeze_plug_temp_c + dplug, config.thermal.ambient_temp_c, basis.liquidus_c + 250.0)
+        # The plug is a single node solved implicitly for the same reason as the network: its capacity
+        # is 4 % of the core's, so its time constant is the shortest in the model and it set the
+        # binding dT/dt clip. Both of its links saturate at 5 % of rated power -- a statement that the
+        # plug's contact area cannot pass an unbounded flux -- so each is linearised through
+        # _saturating_link rather than being capped after the fact.
+        ua_plug_salt, q_plug_salt_saturated = _saturating_link(
+            0.0045 * power_scale, state.core_temp_c - state.freeze_plug_temp_c, 0.05 * power_scale
+        )
+        plug_cool_delta = max(state.freeze_plug_temp_c - plug_cooling_target, 0.0)
+        ua_plug_cooler, q_plug_cooler_saturated = _saturating_link(
+            passive_cooling_factor * 0.007 * power_scale, plug_cool_delta, 0.05 * power_scale
+        )
+        if plug_cool_delta <= 0.0:
+            # Cooling is one-way: the cooler cannot heat the plug back up.
+            ua_plug_cooler, q_plug_cooler_saturated = 0.0, 0.0
+        q_plug_source = q_startup_heater + q_plug_salt_saturated - q_plug_cooler_saturated
+        if config.thermal.scenario == "freeze_plug_drain_down" and time_s >= config.thermal.event_time_s:
+            q_plug_source += 0.010 * power_scale
+        plug_capacity_rate = plug_heat_capacity / config.thermal.dt_s
+        plug_temp_new = (
+            plug_capacity_rate * state.freeze_plug_temp_c
+            + ua_plug_salt * state.core_temp_c
+            + ua_plug_cooler * plug_cooling_target
+            + q_plug_source
+        ) / (plug_capacity_rate + ua_plug_salt + ua_plug_cooler)
+        state.freeze_plug_temp_c = _clip(plug_temp_new, config.thermal.ambient_temp_c, basis.liquidus_c + 250.0)
 
         if config.phase_change.mode != "disabled":
             target_plug_liquid = 0.0
@@ -902,8 +1352,13 @@ def run_step4_analysis(scope: ScopeV1, package: PlantDesignPackage, config: Step
 
             line_growth = 0.0
             if config.thermal.scenario == "line_plugging" and time_s >= config.thermal.event_time_s:
-                line_growth += float(scenario_data["line_plug_bias"]) * config.phase_change.line_plug_growth_factor * config.thermal.dt_s / 500.0
-            if state.core_temp_c - (q_primary_to_intermediate * 1.0e6 / max(state.primary_flow_kg_s * primary_props.cp_j_kg_k, 1.0)) < basis.solidus_c + 8.0:
+                line_growth += (
+                    float(scenario_data["line_plug_bias"]) * config.phase_change.line_plug_growth_factor * config.thermal.dt_s / 500.0
+                )
+            if (
+                state.core_temp_c - (q_primary_to_intermediate * 1.0e6 / max(state.primary_flow_kg_s * primary_props.cp_j_kg_k, 1.0))
+                < basis.solidus_c + 8.0
+            ):
                 line_growth += config.phase_change.line_plug_growth_factor * config.thermal.dt_s / 900.0
             line_melt = 0.0
             if config.thermal.scenario == "restart_after_freeze" and time_s >= config.thermal.event_time_s:
@@ -918,7 +1373,13 @@ def run_step4_analysis(scope: ScopeV1, package: PlantDesignPackage, config: Step
             drain_open_threshold = 0.18
         elif config.thermal.scenario in {"station_blackout", "seismic_loss_of_power"}:
             drain_open_threshold = 0.60
-        if config.controls.drain_logic_enabled and basis.drain_enabled and state.trip_latched and not state.drain_open and state.freeze_plug_liquid_frac >= drain_open_threshold:
+        if (
+            config.controls.drain_logic_enabled
+            and basis.drain_enabled
+            and state.trip_latched
+            and not state.drain_open
+            and state.freeze_plug_liquid_frac >= drain_open_threshold
+        ):
             state.drain_open = True
             _append_event(event_log, time_s, "Drain path opened")
 
@@ -953,39 +1414,117 @@ def run_step4_analysis(scope: ScopeV1, package: PlantDesignPackage, config: Step
                 basis.primary_inventory_kg * max(drain_rate_frac_s, 0.0) * primary_props.cp_j_kg_k * core_to_drain_delta / 1.0e6,
             )
 
-        dcore = (q_core_gen - q_primary_to_intermediate - q_core_graphite - q_core_vessel - q_relocation_to_drain) / max(basis.core_heat_capacity_mj_per_c, 1e-6) * config.thermal.dt_s
-        dgraphite = (q_core_graphite - q_graphite_vessel) / max(basis.graphite_heat_capacity_mj_per_c, 1e-6) * config.thermal.dt_s
-        dvessel = (q_core_vessel + q_graphite_vessel - q_vessel_to_ambient) / max(basis.vessel_heat_capacity_mj_per_c, 1e-6) * config.thermal.dt_s
+        # One coupled implicit step for all six nodes. Solving them together rather than one at a
+        # time is what removes the need for the old dT/dt clip: the stiffness here is the ratio
+        # between the thin vessel wall's time constant and the salt inventory's, and an explicit
+        # update at dt = 1 s sits well past the stability limit of the fastest node. It also makes
+        # the energy balance close identically, because the internal conductances enter the assembled
+        # matrix antisymmetrically and so cancel exactly in the nodal sum.
+        internal_ua: list[tuple[str, str, float]] = [
+            ("core", "graphite", ua_core_graphite),
+            ("core", "vessel", ua_core_vessel),
+            ("graphite", "vessel", ua_graphite_vessel),
+        ]
         if basis.intermediate_loop is not None:
-            dintermediate = (q_primary_to_intermediate - q_intermediate_to_bop) / max(basis.intermediate_heat_capacity_mj_per_c, 1e-6) * config.thermal.dt_s
-            dbop = (q_intermediate_to_bop - q_bop_to_sink) / max(basis.bop_heat_capacity_mj_per_c, 1e-6) * config.thermal.dt_s
+            internal_ua.append(("core", "intermediate", primary_ua_active))
+            internal_ua.append(("intermediate", "bop", intermediate_ua_active))
         else:
-            dintermediate = 0.0
-            dbop = (q_primary_to_intermediate - q_bop_to_sink) / max(basis.bop_heat_capacity_mj_per_c, 1e-6) * config.thermal.dt_s
-        ddrain = (q_relocation_to_drain + q_drain_gen - q_drain_to_ambient) / max(basis.drain_heat_capacity_mj_per_c, 1e-6) * config.thermal.dt_s
+            internal_ua.append(("core", "bop", primary_ua_active))
+        boundary_ua: list[tuple[str, float, float]] = [
+            ("vessel", vessel_ambient_ua_active, config.thermal.ambient_temp_c),
+            ("drain", drain_ambient_ua_active, config.thermal.ambient_temp_c),
+            ("bop", sink_ua_active, config.thermal.ultimate_sink_temp_c),
+        ]
+        # Relocation is advective rather than conductive, so it enters as a matched source pair
+        # evaluated at the start of the step. Being matched is what matters: it sums to zero over the
+        # network and therefore cannot open an energy imbalance no matter how large it is.
+        sources: dict[str, float] = {
+            "core": q_core_gen - q_relocation_to_drain,
+            "drain": q_drain_gen + q_relocation_to_drain,
+        }
+        pre_step_temps = {
+            "core": state.core_temp_c,
+            "graphite": state.graphite_temp_c,
+            "vessel": state.vessel_temp_c,
+            "intermediate": state.intermediate_temp_c,
+            "bop": state.bop_temp_c,
+            "drain": state.drain_tank_temp_c,
+        }
+        solved = _implicit_thermal_step(
+            capacities_mj_per_c={
+                "core": basis.core_heat_capacity_mj_per_c,
+                "graphite": basis.graphite_heat_capacity_mj_per_c,
+                "vessel": basis.vessel_heat_capacity_mj_per_c,
+                "intermediate": basis.intermediate_heat_capacity_mj_per_c,
+                "bop": basis.bop_heat_capacity_mj_per_c,
+                "drain": basis.drain_heat_capacity_mj_per_c,
+            },
+            temps_c=pre_step_temps,
+            internal_ua_mw_per_c=internal_ua,
+            boundary_ua_mw_per_c=boundary_ua,
+            sources_mw=sources,
+            dt_s=config.thermal.dt_s,
+        )
 
-        dcore = _cap_temp_step(dcore, config.thermal.dt_s, 5.0)
-        dgraphite = _cap_temp_step(dgraphite, config.thermal.dt_s, 4.0)
-        dvessel = _cap_temp_step(dvessel, config.thermal.dt_s, 3.5)
-        dintermediate = _cap_temp_step(dintermediate, config.thermal.dt_s, 4.5)
-        dbop = _cap_temp_step(dbop, config.thermal.dt_s, 4.5)
-        ddrain = _cap_temp_step(ddrain, config.thermal.dt_s, 3.0)
-
-        state.core_temp_c += dcore
-        state.graphite_temp_c += dgraphite
-        state.vessel_temp_c += dvessel
-        state.intermediate_temp_c += dintermediate
-        state.bop_temp_c += dbop
-        state.drain_tank_temp_c += ddrain
         core_upper = max(basis.liquidus_c + 850.0, basis.nominal_core_temp_c + 200.0)
         structure_upper = max(basis.liquidus_c + 700.0, basis.nominal_core_temp_c + 150.0)
         drain_upper = max(basis.liquidus_c + 450.0, basis.nominal_core_temp_c)
-        state.core_temp_c = _clip(state.core_temp_c, config.thermal.ambient_temp_c, core_upper)
-        state.graphite_temp_c = _clip(state.graphite_temp_c, config.thermal.ambient_temp_c, structure_upper)
-        state.vessel_temp_c = _clip(state.vessel_temp_c, config.thermal.ambient_temp_c, structure_upper)
-        state.intermediate_temp_c = _clip(state.intermediate_temp_c, config.thermal.ambient_temp_c, structure_upper)
-        state.bop_temp_c = _clip(state.bop_temp_c, config.thermal.ambient_temp_c, structure_upper)
-        state.drain_tank_temp_c = _clip(state.drain_tank_temp_c, config.thermal.ambient_temp_c, drain_upper)
+        # These bounds are a sanity envelope, not a rate limiter, and the distinction is the whole
+        # point of the change. A rate limiter binds every step of any fast transient and silently
+        # rewrites the answer. These bind only if a node leaves the physically representable range,
+        # which for a lumped model means the model is being used outside its validity — so when one
+        # does bind it is recorded as an event and shows up in the energy imbalance rather than being
+        # absorbed quietly.
+        bounds = {
+            "core": (config.thermal.ambient_temp_c, core_upper),
+            "graphite": (config.thermal.ambient_temp_c, structure_upper),
+            "vessel": (config.thermal.ambient_temp_c, structure_upper),
+            "intermediate": (config.thermal.ambient_temp_c, structure_upper),
+            "bop": (config.thermal.ambient_temp_c, structure_upper),
+            "drain": (config.thermal.ambient_temp_c, drain_upper),
+        }
+        for node, (lower, upper) in bounds.items():
+            clipped = _clip(solved[node], lower, upper)
+            if clipped != solved[node]:
+                _mark_once(
+                    state,
+                    event_log,
+                    f"bound_{node}",
+                    time_s,
+                    f"{node} temperature left the representable range ({solved[node]:.0f} C); lumped model outside validity",
+                )
+                solved[node] = clipped
+
+        dcore = solved["core"] - pre_step_temps["core"]
+        dgraphite = solved["graphite"] - pre_step_temps["graphite"]
+        dvessel = solved["vessel"] - pre_step_temps["vessel"]
+        dintermediate = solved["intermediate"] - pre_step_temps["intermediate"]
+        dbop = solved["bop"] - pre_step_temps["bop"]
+        ddrain = solved["drain"] - pre_step_temps["drain"]
+
+        state.core_temp_c = solved["core"]
+        state.graphite_temp_c = solved["graphite"]
+        state.vessel_temp_c = solved["vessel"]
+        state.intermediate_temp_c = solved["intermediate"]
+        state.bop_temp_c = solved["bop"]
+        state.drain_tank_temp_c = solved["drain"]
+
+        # Fluxes are recomputed from the solved temperatures, not from the ones the step started at.
+        # Backward Euler evaluates its fluxes at the end of the step by definition, so reporting the
+        # start-of-step values would describe a different integration than the one performed and
+        # would leave a residual in the energy balance that is an artefact of the reporting.
+        q_core_graphite = ua_core_graphite * (state.core_temp_c - state.graphite_temp_c)
+        q_core_vessel = ua_core_vessel * (state.core_temp_c - state.vessel_temp_c)
+        q_graphite_vessel = ua_graphite_vessel * (state.graphite_temp_c - state.vessel_temp_c)
+        q_vessel_to_ambient = vessel_ambient_ua_active * (state.vessel_temp_c - config.thermal.ambient_temp_c)
+        q_drain_to_ambient = drain_ambient_ua_active * (state.drain_tank_temp_c - config.thermal.ambient_temp_c)
+        q_bop_to_sink = sink_ua_active * (state.bop_temp_c - config.thermal.ultimate_sink_temp_c)
+        if basis.intermediate_loop is not None:
+            q_primary_to_intermediate = primary_ua_active * (state.core_temp_c - state.intermediate_temp_c)
+            q_intermediate_to_bop = intermediate_ua_active * (state.intermediate_temp_c - state.bop_temp_c)
+        else:
+            q_primary_to_intermediate = primary_ua_active * (state.core_temp_c - state.bop_temp_c)
+            q_intermediate_to_bop = q_primary_to_intermediate
 
         # Derived loop temperatures.
         primary_delta_t = q_primary_to_intermediate * 1.0e6 / max(state.primary_flow_kg_s * primary_props.cp_j_kg_k, 1.0)
@@ -1037,7 +1576,9 @@ def run_step4_analysis(scope: ScopeV1, package: PlantDesignPackage, config: Step
         if hx_usage > 1.0:
             _mark_once(state, event_log, "hx_allowable_exceeded", time_s, "Heat exchanger stress exceeded screening allowable")
         if state.core_temp_c > basis.liquidus_c + 240.0:
-            _mark_once(state, event_log, "high_core_temp_margin", time_s, "Core temperature rose far above the normal liquid operating band")
+            _mark_once(
+                state, event_log, "high_core_temp_margin", time_s, "Core temperature rose far above the normal liquid operating band"
+            )
         if state.line_solid_frac < 0.10 and config.thermal.scenario == "restart_after_freeze" and time_s >= config.thermal.event_time_s:
             _mark_once(state, event_log, "line_reopened", time_s, "Line reopened to near-clear hydraulic area")
 
@@ -1123,6 +1664,7 @@ def run_step4_analysis(scope: ScopeV1, package: PlantDesignPackage, config: Step
                     "q_bop_to_sink_mw": q_bop_to_sink,
                     "q_core_graphite_mw": q_core_graphite,
                     "q_core_vessel_mw": q_core_vessel,
+                    "q_graphite_vessel_mw": q_graphite_vessel,
                     "q_vessel_to_ambient_mw": q_vessel_to_ambient,
                     "q_drain_to_ambient_mw": q_drain_to_ambient,
                     "q_relocation_to_drain_mw": q_relocation_to_drain,

@@ -1,0 +1,56 @@
+default_language_version:
+  python: python3.11
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-added-large-files
+        args: ["--maxkb=512"]
+      - id: check-merge-conflict
+      - id: check-toml
+      - id: check-yaml
+        exclude: ^\.github/workflows/
+      - id: check-json
+      - id: end-of-file-fixer
+        exclude: ^docs/archive/
+      - id: trailing-whitespace
+        exclude: ^docs/archive/
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+      - id: debug-statements
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.9.6
+    hooks:
+      - id: ruff
+        args: ["--fix", "--exit-non-zero-on-fix"]
+      - id: ruff-format
+
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.15.0
+    hooks:
+      - id: mypy
+        files: ^src/
+        additional_dependencies:
+          - pydantic>=2.7
+          - numpy>=1.26
+          - types-PyYAML
+        args: ["--config-file=pyproject.toml"]
+
+  - repo: local
+    hooks:
+      # Structural honesty gates. These run locally because they need the repo, not just the diff.
+      - id: status-consistency
+        name: STATUS.md claims are backed by tests
+        entry: python -m msr_em.cli status-check --no-run
+        language: system
+        pass_filenames: false
+        files: ^(STATUS\.md|tests/.*\.py|src/msr_em/status\.py)$
+
+      - id: no-sys-path-hacks
+        name: entry points do not manipulate sys.path
+        entry: python -m pytest -q tests/test_packaging.py
+        language: system
+        pass_filenames: false
+        files: ^(app\.py|pages/.*\.py|tests/.*\.py|pyproject\.toml)$

@@ -1,18 +1,12 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import streamlit as st
 import streamlit.components.v1 as stc
 from pydantic import ValidationError
 
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from msr_em import (  # noqa: E402
+from msr_em import (
     activation_matrix,
     build_export_bundle,
     build_variant_profile,
@@ -22,7 +16,8 @@ from msr_em import (  # noqa: E402
     readiness_items,
     synthesize_design,
 )
-from msr_em.cad_viz import (  # noqa: E402
+from msr_em.bim_3d import render_bim_html
+from msr_em.cad_viz import (
     make_blueprint_figure,
     make_cad_figure,
     make_control_simulation_plot,
@@ -32,8 +27,8 @@ from msr_em.cad_viz import (  # noqa: E402
     make_materials_chart,
     make_system_network,
 )
-from msr_em.bim_3d import render_bim_html  # noqa: E402
-from msr_em.page_helpers import (  # noqa: E402
+from msr_em.help_system import render_global_help_sidebar
+from msr_em.page_helpers import (
     get_scope_payload,
     load_scope_text_into_session,
     normalize_records,
@@ -41,8 +36,7 @@ from msr_em.page_helpers import (  # noqa: E402
     validate_scope_payload,
     validation_error_text,
 )
-from msr_em.ui_theme import inject_pro_theme, render_card_grid, render_hero, render_kpi_row, render_contextual_help, render_help_box  # noqa: E402
-from msr_em.help_system import render_global_help_sidebar  # noqa: E402
+from msr_em.ui_theme import inject_pro_theme, render_card_grid, render_contextual_help, render_hero, render_kpi_row
 
 # Inject professional theme
 inject_pro_theme()
@@ -53,13 +47,7 @@ render_global_help_sidebar()
 PLOTLY_CONFIG = {
     "displaylogo": False,
     "responsive": True,
-    "toImageButtonOptions": {
-        "format": "png",
-        "filename": "plant_design",
-        "height": 1000,
-        "width": 1600,
-        "scale": 2
-    }
+    "toImageButtonOptions": {"format": "png", "filename": "plant_design", "height": 1000, "width": 1600, "scale": 2},
 }
 
 render_hero(
@@ -91,7 +79,7 @@ with st.expander("Load a different Step 1 scope for this page"):
             )
             payload = scope.to_clean_dict()
             st.success("Loaded scope into session state.")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             st.error(f"Could not load scope: {exc}")
 
 try:
@@ -103,7 +91,9 @@ except ValidationError as exc:
 
 # Detail level selector for component synthesis
 st.subheader("Component Detail Level")
-st.caption("Select the level of engineering detail for systems and components. Higher detail levels generate more realistic MSR designs with additional subsystems and components.")
+st.caption(
+    "Select the level of engineering detail for systems and components. Higher detail levels generate more realistic MSR designs with additional subsystems and components."
+)
 
 detail_level = st.radio(
     "Select detail level:",
@@ -113,10 +103,10 @@ detail_level = st.radio(
         "minimal": "Minimal (18-22 components, 7-12 systems) - Original behavior",
         "standard": "Standard (50-80 components, 12-18 systems) - Recommended",
         "detailed": "Detailed (100-150 components, 18-25 systems) - Engineering detail",
-        "comprehensive": "Comprehensive (200+ components, 25+ systems) - Full plant design"
+        "comprehensive": "Comprehensive (200+ components, 25+ systems) - Full plant design",
     }[x],
     horizontal=False,
-    help="Higher detail levels provide more realistic MSR plant designs but may take longer to visualize."
+    help="Higher detail levels provide more realistic MSR plant designs but may take longer to visualize.",
 )
 
 package = synthesize_design(scope, detail_level=detail_level)
@@ -124,19 +114,27 @@ profile = build_variant_profile(scope)
 export_bundle = build_export_bundle(scope, package)
 
 # Debug info to verify different detail levels generate different outputs
-st.info(f"🔍 **Debug Info** - Detail Level: **{detail_level.upper()}** | Components: **{len(package.components)}** | Interfaces: **{len(package.interfaces)}** | Systems: **{len(package.systems)}**")
+st.info(
+    f"🔍 **Debug Info** - Detail Level: **{detail_level.upper()}** | Components: **{len(package.components)}** | Interfaces: **{len(package.interfaces)}** | Systems: **{len(package.systems)}**"
+)
 
 render_hero(
     "Autonomous plant baseline synthesis",
     profile.summary,
-    scope_badges(scope) + [profile.layout_mode],
+    [*scope_badges(scope), profile.layout_mode],
 )
-render_kpi_row([
-    {"label": "Systems", "value": str(len(package.systems)), "detail": "Autonomously synthesized plant systems"},
-    {"label": "Components", "value": str(len(package.components)), "detail": "Tagged equipment and boundaries"},
-    {"label": "Interfaces", "value": str(len(package.interfaces)), "detail": "Material, heat, and signal connections"},
-    {"label": "Controls / trips", "value": f"{len(package.control_loops)} / {len(package.trips)}", "detail": "Generated automatic and protective logic"},
-])
+render_kpi_row(
+    [
+        {"label": "Systems", "value": str(len(package.systems)), "detail": "Autonomously synthesized plant systems"},
+        {"label": "Components", "value": str(len(package.components)), "detail": "Tagged equipment and boundaries"},
+        {"label": "Interfaces", "value": str(len(package.interfaces)), "detail": "Material, heat, and signal connections"},
+        {
+            "label": "Controls / trips",
+            "value": f"{len(package.control_loops)} / {len(package.trips)}",
+            "detail": "Generated automatic and protective logic",
+        },
+    ]
+)
 render_card_grid([{"title": item["title"], "detail": item["detail"]} for item in readiness_items(scope)], columns_per_row=4)
 
 st.download_button(
@@ -215,7 +213,9 @@ with raw_tabs[2]:
     st.caption("Production-ready Building Information Model with realistic materials, lighting, and interactive camera controls")
 
     # Debug info for BIM rendering
-    st.info(f"📊 **BIM Data** - Passing to renderer: {len(package.components)} components, {len(package.interfaces)} interfaces. Open browser console (F12) for detailed logs.")
+    st.info(
+        f"📊 **BIM Data** - Passing to renderer: {len(package.components)} components, {len(package.interfaces)} interfaces. Open browser console (F12) for detailed logs."
+    )
 
     bim_html = render_bim_html(package, scope)
     stc.html(bim_html, height=900, scrolling=False)
@@ -230,7 +230,9 @@ with raw_tabs[3]:
 
     st.markdown("---")
     st.subheader("Interactive Control & Instrument Simulation")
-    st.caption("Select a control loop or instrument to simulate its dynamic response to setpoint changes, disturbances, and measurement dynamics")
+    st.caption(
+        "Select a control loop or instrument to simulate its dynamic response to setpoint changes, disturbances, and measurement dynamics"
+    )
     st.plotly_chart(simulation_fig, use_container_width=True, config=PLOTLY_CONFIG)
 
     st.markdown("---")

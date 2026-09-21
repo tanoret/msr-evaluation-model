@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from typing import Iterable
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -10,7 +9,6 @@ import plotly.graph_objects as go
 from msr_scope_v1 import ScopeV1
 
 from .models import PlantDesignPackage
-
 
 _SYSTEM_COLORS = {
     # Original systems
@@ -25,67 +23,56 @@ _SYSTEM_COLORS = {
     "containment_auxiliary": "#16a34a",
     "instrumentation_controls": "#db2777",
     "electrical_power": "#475569",
-
     # Expanded reactor subsystems
     "reactor_core": "#2563eb",
     "moderator_reflector": "#3b82f6",
     "reactivity_control": "#1d4ed8",
     "reactor_auxiliary": "#60a5fa",
-
     # Expanded primary heat transport subsystems
     "primary_circulation": "#f97316",
     "primary_heat_exchangers": "#ea580c",
     "primary_heating": "#fb923c",
     "primary_pressure_control": "#fdba74",
     "primary_piping_valves": "#fed7aa",
-
     # Expanded secondary subsystems
     "secondary_circulation": "#0f766e",
     "intermediate_hx": "#14b8a6",
     "secondary_heating_pressure": "#5eead4",
-
     # Expanded fuel handling subsystems
     "fuel_storage": "#0891b2",
     "fuel_addition": "#06b6d4",
     "fuel_processing": "#22d3ee",
     "waste_salt": "#67e8f9",
-
     # Expanded chemistry subsystems
     "salt_sampling": "#b45309",
     "redox_control": "#d97706",
     "corrosion_monitoring": "#f59e0b",
-
     # Expanded off-gas subsystems
     "cover_gas_supply": "#64748b",
     "offgas_collection": "#475569",
     "offgas_treatment": "#334155",
     "offgas_disposal": "#1e293b",
-
     # Expanded drain subsystems
     "freeze_plug_system": "#7c3aed",
     "drain_tanks": "#8b5cf6",
     "drain_transfer": "#a78bfa",
-
     # Expanded I&C subsystems
     "nuclear_instrumentation": "#db2777",
     "process_instrumentation": "#ec4899",
     "control_system": "#f472b6",
     "protection_system": "#f9a8d4",
     "radiation_monitoring": "#fbbf24",
-
     # Expanded electrical subsystems
     "normal_power": "#475569",
     "emergency_power": "#64748b",
     "ups_system": "#94a3b8",
     "grounding_lightning": "#cbd5e1",
-
     # Expanded containment subsystems
     "containment_structure": "#16a34a",
     "containment_ventilation": "#22c55e",
     "auxiliary_heat_removal": "#4ade80",
     "shield_cooling": "#86efac",
     "cell_hvac": "#bbf7d0",
-
     # Balance of plant systems
     "service_water": "#0ea5e9",
     "instrument_air": "#38bdf8",
@@ -117,7 +104,6 @@ def _component_positions(package: PlantDesignPackage, scope: ScopeV1) -> dict[st
         "moderator_reflector": {"center": (0, 0, 3), "radius": 3},
         "reactivity_control": {"center": (0, 0, 8), "radius": 2},
         "reactor_auxiliary": {"center": (0, 0, -3), "radius": 3},
-
         # Primary heat transport to the right
         "primary_heat_transport": {"center": (15, 0, 1), "radius": 8},
         "primary_circulation": {"center": (15, 0, 1), "radius": 6},
@@ -125,39 +111,33 @@ def _component_positions(package: PlantDesignPackage, scope: ScopeV1) -> dict[st
         "primary_heating": {"center": (15, -5, -1), "radius": 4},
         "primary_pressure_control": {"center": (18, 5, 3), "radius": 3},
         "primary_piping_valves": {"center": (12, 3, -1), "radius": 3},
-
         # Secondary/intermediate systems
         "secondary_or_intermediate": {"center": (15, -12, 1), "radius": 6},
         "secondary_circulation": {"center": (15, -12, 1), "radius": 5},
         "intermediate_hx": {"center": (22, -12, 1), "radius": 4},
         "secondary_heating_pressure": {"center": (18, -16, 2), "radius": 3},
-
         # Fuel handling systems to the left
         "fuel_handling_feed": {"center": (-15, -5, 0.5), "radius": 6},
         "fuel_storage": {"center": (-15, -5, 0.5), "radius": 4},
         "fuel_addition": {"center": (-15, -10, 0.5), "radius": 3},
         "fuel_processing": {"center": (-15, 0, 0.5), "radius": 3},
         "waste_salt": {"center": (-15, -15, 0.5), "radius": 3},
-
         # Chemistry and sampling
         "chemistry_redox": {"center": (-12, -10, 0.5), "radius": 5},
         "salt_sampling": {"center": (-12, -8, 0.5), "radius": 3},
         "redox_control": {"center": (-12, -12, 0.5), "radius": 2},
         "corrosion_monitoring": {"center": (-12, -15, 0.5), "radius": 2},
-
         # Off-gas and cover gas systems
         "offgas_covergas": {"center": (-8, 8, 2), "radius": 6},
         "cover_gas_supply": {"center": (-8, 6, 2), "radius": 3},
         "offgas_collection": {"center": (-8, 9, 2), "radius": 3},
         "offgas_treatment": {"center": (-8, 12, 2), "radius": 3},
         "offgas_disposal": {"center": (-8, 15, 3), "radius": 2},
-
         # Shutdown and drain systems below reactor
         "shutdown_drain": {"center": (0, -15, -2), "radius": 6},
         "freeze_plug_system": {"center": (0, -12, 0), "radius": 3},
         "drain_tanks": {"center": (0, -15, -2), "radius": 4},
         "drain_transfer": {"center": (0, -18, -1), "radius": 2},
-
         # Instrumentation and control systems
         "instrumentation_controls": {"center": (25, 15, 2), "radius": 8},
         "nuclear_instrumentation": {"center": (25, 15, 3), "radius": 3},
@@ -165,14 +145,12 @@ def _component_positions(package: PlantDesignPackage, scope: ScopeV1) -> dict[st
         "control_system": {"center": (28, 15, 2), "radius": 3},
         "protection_system": {"center": (28, 18, 3), "radius": 2},
         "radiation_monitoring": {"center": (25, 12, 1), "radius": 3},
-
         # Electrical power systems
         "electrical_power": {"center": (20, 12, 1), "radius": 5},
         "normal_power": {"center": (20, 12, 1), "radius": 3},
         "emergency_power": {"center": (20, 15, 2), "radius": 2},
         "ups_system": {"center": (20, 9, 1), "radius": 2},
         "grounding_lightning": {"center": (23, 12, 0), "radius": 2},
-
         # Containment and auxiliary
         "containment_auxiliary": {"center": (8, 10, 1.5), "radius": 6},
         "containment_structure": {"center": (0, 0, 0), "radius": 8},  # Overlaps reactor (containment surrounds)
@@ -180,10 +158,8 @@ def _component_positions(package: PlantDesignPackage, scope: ScopeV1) -> dict[st
         "auxiliary_heat_removal": {"center": (8, 10, 1), "radius": 3},
         "shield_cooling": {"center": (5, 8, 0), "radius": 2},
         "cell_hvac": {"center": (11, 10, 1), "radius": 3},
-
         # Power conversion at far right
         "power_conversion": {"center": (30, -12, 1.5), "radius": 5},
-
         # Balance of plant systems
         "service_water": {"center": (30, 5, 0), "radius": 4},
         "instrument_air": {"center": (30, 10, 1), "radius": 3},
@@ -229,8 +205,8 @@ def _component_positions(package: PlantDesignPackage, scope: ScopeV1) -> dict[st
             for i, comp in enumerate(components):
                 row = i // cols
                 col = i % cols
-                x = center_x + (col - cols/2 + 0.5) * spacing
-                y = center_y + (row - rows/2 + 0.5) * spacing
+                x = center_x + (col - cols / 2 + 0.5) * spacing
+                y = center_y + (row - rows / 2 + 0.5) * spacing
                 z = center_z + (i % 3 - 1) * 0.3  # Slight vertical variation
                 positions[comp.tag] = (x, y, z)
 
@@ -251,7 +227,15 @@ def _component_positions(package: PlantDesignPackage, scope: ScopeV1) -> dict[st
     return positions
 
 
-def _add_cuboid(fig: go.Figure, center: tuple[float, float, float], size: tuple[float, float, float], color: str, name: str, opacity: float = 0.55, legendgroup: str | None = None) -> None:
+def _add_cuboid(
+    fig: go.Figure,
+    center: tuple[float, float, float],
+    size: tuple[float, float, float],
+    color: str,
+    name: str,
+    opacity: float = 0.55,
+    legendgroup: str | None = None,
+) -> None:
     cx, cy, cz = center
     sx, sy, sz = size
     x0, x1 = cx - sx / 2, cx + sx / 2
@@ -263,13 +247,36 @@ def _add_cuboid(fig: go.Figure, center: tuple[float, float, float], size: tuple[
     i = [0, 0, 0, 1, 1, 2, 4, 4, 5, 2, 6, 3]
     j = [1, 2, 4, 2, 5, 3, 5, 7, 6, 6, 7, 7]
     k = [2, 4, 1, 5, 2, 0, 7, 5, 2, 3, 3, 0]
-    trace_args = {"x": x, "y": y, "z": z, "i": i, "j": j, "k": k, "color": color, "opacity": opacity, "name": name, "hovertext": name, "hoverinfo": "text", "showscale": False}
+    trace_args = {
+        "x": x,
+        "y": y,
+        "z": z,
+        "i": i,
+        "j": j,
+        "k": k,
+        "color": color,
+        "opacity": opacity,
+        "name": name,
+        "hovertext": name,
+        "hoverinfo": "text",
+        "showscale": False,
+    }
     if legendgroup:
         trace_args["legendgroup"] = legendgroup
     fig.add_trace(go.Mesh3d(**trace_args))
 
 
-def _add_cylinder(fig: go.Figure, center: tuple[float, float, float], radius: float, height: float, color: str, name: str, opacity: float = 0.7, resolution: int = 24, legendgroup: str | None = None) -> None:
+def _add_cylinder(
+    fig: go.Figure,
+    center: tuple[float, float, float],
+    radius: float,
+    height: float,
+    color: str,
+    name: str,
+    opacity: float = 0.7,
+    resolution: int = 24,
+    legendgroup: str | None = None,
+) -> None:
     cx, cy, cz = center
     xs: list[float] = []
     ys: list[float] = []
@@ -300,7 +307,20 @@ def _add_cylinder(fig: go.Figure, center: tuple[float, float, float], radius: fl
         i += [bottom_center, top_center]
         j += [nxt, idx + resolution]
         k += [idx, nxt + resolution]
-    trace_args = {"x": xs, "y": ys, "z": zs, "i": i, "j": j, "k": k, "color": color, "opacity": opacity, "name": name, "hovertext": name, "hoverinfo": "text", "showscale": False}
+    trace_args = {
+        "x": xs,
+        "y": ys,
+        "z": zs,
+        "i": i,
+        "j": j,
+        "k": k,
+        "color": color,
+        "opacity": opacity,
+        "name": name,
+        "hovertext": name,
+        "hoverinfo": "text",
+        "showscale": False,
+    }
     if legendgroup:
         trace_args["legendgroup"] = legendgroup
     fig.add_trace(go.Mesh3d(**trace_args))
@@ -320,7 +340,6 @@ def make_cad_figure(package: PlantDesignPackage, scope: ScopeV1) -> go.Figure:
 
         # Set legendgroup and showlegend for system-based filtering
         legend_group = comp.system_id
-        show_in_legend = False  # Will create custom legend through buttons
 
         if comp.kind in {"reactor_vessel", "drain_tank", "cover_gas_vessel", "offgas_holdup", "heat_exchanger"}:
             radius = 2.0 if comp.kind == "reactor_vessel" else 1.1
@@ -331,7 +350,9 @@ def make_cad_figure(package: PlantDesignPackage, scope: ScopeV1) -> go.Figure:
         elif comp.kind in {"power_block", "electrical_distribution", "chemistry_skid", "fuel_feed", "decay_heat_remover"}:
             _add_cuboid(fig, pos, (4.6, 3.0, 3.2), color, f"{comp.tag} — {comp.name}", legendgroup=legend_group)
         elif comp.kind in {"moderator", "control_rod_drive", "freeze_plug"}:
-            _add_cylinder(fig, pos, radius=0.7, height=4.0, color=color, name=f"{comp.tag} — {comp.name}", opacity=0.55, legendgroup=legend_group)
+            _add_cylinder(
+                fig, pos, radius=0.7, height=4.0, color=color, name=f"{comp.tag} — {comp.name}", opacity=0.55, legendgroup=legend_group
+            )
         elif comp.kind == "containment":
             _add_cuboid(fig, pos, (18.0, 18.0, 15.0), color, f"{comp.tag} — {comp.name}", opacity=0.08, legendgroup=legend_group)
         else:
@@ -347,7 +368,10 @@ def make_cad_figure(package: PlantDesignPackage, scope: ScopeV1) -> go.Figure:
                 y=[y0, y1],
                 z=[z0, z1],
                 mode="lines",
-                line={"width": 10, "color": _system_color(next((c.system_id for c in package.components if c.tag == interface.source_tag), "reactor"))},
+                line={
+                    "width": 10,
+                    "color": _system_color(next((c.system_id for c in package.components if c.tag == interface.source_tag), "reactor")),
+                },
                 name=interface.tag,
                 hovertemplate=(
                     f"{interface.tag}<br>{interface.source_tag} → {interface.target_tag}<br>{interface.medium}<br>{interface.role}<extra></extra>"
@@ -399,53 +423,53 @@ def make_cad_figure(package: PlantDesignPackage, scope: ScopeV1) -> go.Figure:
 
     # Add "Show All" button
     system_buttons.append(
-        dict(
-            label="Show All Systems",
-            method="restyle",
-            args=[{"visible": True}, list(range(len(fig.data)))],
-        )
+        {
+            "label": "Show All Systems",
+            "method": "restyle",
+            "args": [{"visible": True}, list(range(len(fig.data)))],
+        }
     )
 
     # Add button for each system
     for system_id in sorted(systems_present):
         visible_traces = [trace.legendgroup == system_id if hasattr(trace, "legendgroup") else False for trace in fig.data]
         system_buttons.append(
-            dict(
-                label=system_names.get(system_id, system_id.replace("_", " ").title()),
-                method="update",
-                args=[{"visible": visible_traces}],
-            )
+            {
+                "label": system_names.get(system_id, system_id.replace("_", " ").title()),
+                "method": "update",
+                "args": [{"visible": visible_traces}],
+            }
         )
 
     fig.update_layout(
         title="Parametric CAD-style plant view (use menu to filter by system)",
         template="plotly_white",
-        margin=dict(l=0, r=0, t=90, b=0),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0.0),
+        margin={"l": 0, "r": 0, "t": 90, "b": 0},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0.0},
         updatemenus=[
-            dict(
-                type="dropdown",
-                direction="down",
-                x=0.01,
-                y=0.99,
-                xanchor="left",
-                yanchor="top",
-                buttons=system_buttons,
-                bgcolor="#f8fafc",
-                bordercolor="#cbd5e1",
-                font=dict(size=11),
-            )
+            {
+                "type": "dropdown",
+                "direction": "down",
+                "x": 0.01,
+                "y": 0.99,
+                "xanchor": "left",
+                "yanchor": "top",
+                "buttons": system_buttons,
+                "bgcolor": "#f8fafc",
+                "bordercolor": "#cbd5e1",
+                "font": {"size": 11},
+            }
         ],
-        scene=dict(
-            xaxis_title="Plant east-west",
-            yaxis_title="Plant north-south",
-            zaxis_title="Elevation",
-            aspectmode="data",
-            camera=dict(eye=dict(x=1.8, y=1.55, z=0.95)),
-            xaxis=dict(showbackground=False),
-            yaxis=dict(showbackground=False),
-            zaxis=dict(showbackground=False),
-        ),
+        scene={
+            "xaxis_title": "Plant east-west",
+            "yaxis_title": "Plant north-south",
+            "zaxis_title": "Elevation",
+            "aspectmode": "data",
+            "camera": {"eye": {"x": 1.8, "y": 1.55, "z": 0.95}},
+            "xaxis": {"showbackground": False},
+            "yaxis": {"showbackground": False},
+            "zaxis": {"showbackground": False},
+        },
     )
     return fig
 
@@ -486,9 +510,9 @@ def make_blueprint_figure(package: PlantDesignPackage, scope: ScopeV1) -> go.Fig
     fig.update_layout(
         title="Generated plant blueprint and routing map",
         template="plotly_white",
-        xaxis=dict(visible=False),
-        yaxis=dict(visible=False, scaleanchor="x", scaleratio=1),
-        margin=dict(l=10, r=10, t=45, b=10),
+        xaxis={"visible": False},
+        yaxis={"visible": False, "scaleanchor": "x", "scaleratio": 1},
+        margin={"l": 10, "r": 10, "t": 45, "b": 10},
     )
     return fig
 
@@ -515,18 +539,30 @@ def make_system_network(package: PlantDesignPackage) -> go.Figure:
                 continue
             x0, y0 = coords[source]
             x1, y1 = coords[target]
-            fig.add_trace(go.Scatter(x=[x0, x1], y=[y0, y1], mode="lines", line={"color": "#cbd5e1", "width": 2}, hoverinfo="skip", showlegend=False))
+            fig.add_trace(
+                go.Scatter(x=[x0, x1], y=[y0, y1], mode="lines", line={"color": "#cbd5e1", "width": 2}, hoverinfo="skip", showlegend=False)
+            )
     for system in systems:
         x, y = coords[system.system_id]
         fig.add_trace(
             go.Scatter(
-                x=[x], y=[y], mode="markers+text", text=[system.name], textposition="top center",
+                x=[x],
+                y=[y],
+                mode="markers+text",
+                text=[system.name],
+                textposition="top center",
                 marker={"size": 36, "color": _system_color(system.system_id), "line": {"color": "white", "width": 1}},
                 hovertemplate=f"<b>{system.name}</b><br>{system.category}<br>{system.description}<extra></extra>",
                 showlegend=False,
             )
         )
-    fig.update_layout(title="System interface network", template="plotly_white", xaxis=dict(visible=False), yaxis=dict(visible=False), margin=dict(l=10, r=10, t=45, b=10))
+    fig.update_layout(
+        title="System interface network",
+        template="plotly_white",
+        xaxis={"visible": False},
+        yaxis={"visible": False},
+        margin={"l": 10, "r": 10, "t": 45, "b": 10},
+    )
     return fig
 
 
@@ -555,7 +591,9 @@ def make_instrumentation_heatmap(package: PlantDesignPackage) -> go.Figure:
             hovertemplate="System: %{y}<br>Variable: %{x}<br>Count: %{z}<extra></extra>",
         )
     )
-    fig.update_layout(title="Instrumentation coverage by system and variable", template="plotly_white", margin=dict(l=10, r=10, t=45, b=10))
+    fig.update_layout(
+        title="Instrumentation coverage by system and variable", template="plotly_white", margin={"l": 10, "r": 10, "t": 45, "b": 10}
+    )
     return fig
 
 
@@ -601,32 +639,34 @@ def make_controls_sankey(package: PlantDesignPackage) -> go.Figure:
         link_color += ["rgba(37,99,235,0.5)", "rgba(15,118,110,0.5)"]
 
     fig = go.Figure(
-        data=[go.Sankey(
-            node=dict(
-                label=labels,
-                pad=25,  # Increased padding between nodes
-                thickness=22,  # Thicker nodes
-                color=node_colors,
-                line=dict(color="white", width=2),
-            ),
-            link=dict(
-                source=source,
-                target=target,
-                value=value,
-                color=link_color,
-            ),
-            textfont=dict(size=13, family="Arial"),  # Larger font for labels
-        )]
+        data=[
+            go.Sankey(
+                node={
+                    "label": labels,
+                    "pad": 25,  # Increased padding between nodes
+                    "thickness": 22,  # Thicker nodes
+                    "color": node_colors,
+                    "line": {"color": "white", "width": 2},
+                },
+                link={
+                    "source": source,
+                    "target": target,
+                    "value": value,
+                    "color": link_color,
+                },
+                textfont={"size": 13, "family": "Arial"},  # Larger font for labels
+            )
+        ]
     )
     fig.update_layout(
-        title=dict(
-            text="Control-loop signal flow",
-            font=dict(size=18, family="Arial", weight=700),
-        ),
+        title={
+            "text": "Control-loop signal flow",
+            "font": {"size": 18, "family": "Arial", "weight": 700},
+        },
         template="plotly_white",
-        margin=dict(l=20, r=20, t=60, b=20),
+        margin={"l": 20, "r": 20, "t": 60, "b": 20},
         height=600,  # Taller figure for better spacing
-        font=dict(size=12),
+        font={"size": 12},
     )
     return fig
 
@@ -634,7 +674,13 @@ def make_controls_sankey(package: PlantDesignPackage) -> go.Figure:
 def make_materials_chart(package: PlantDesignPackage) -> go.Figure:
     counts = Counter(component.material or "unspecified" for component in package.components)
     fig = go.Figure(data=[go.Bar(x=list(counts.keys()), y=list(counts.values()), text=list(counts.values()), textposition="outside")])
-    fig.update_layout(title="Component material distribution", template="plotly_white", xaxis_title="Material", yaxis_title="Component count", margin=dict(l=10, r=10, t=45, b=10))
+    fig.update_layout(
+        title="Component material distribution",
+        template="plotly_white",
+        xaxis_title="Material",
+        yaxis_title="Component count",
+        margin={"l": 10, "r": 10, "t": 45, "b": 10},
+    )
     return fig
 
 
@@ -652,7 +698,13 @@ def make_interface_flow_chart(package: PlantDesignPackage) -> go.Figure:
             )
         ]
     )
-    fig.update_layout(title="Nominal interface flows", template="plotly_white", xaxis_title="Interface", yaxis_title="kg/s", margin=dict(l=10, r=10, t=45, b=10))
+    fig.update_layout(
+        title="Nominal interface flows",
+        template="plotly_white",
+        xaxis_title="Interface",
+        yaxis_title="kg/s",
+        margin={"l": 10, "r": 10, "t": 45, "b": 10},
+    )
     return fig
 
 
@@ -676,19 +728,19 @@ def make_control_simulation_plot(package: PlantDesignPackage) -> go.Figure:
 
         # PID controller parameters (typical values for different loop types)
         if "temperature" in loop.name.lower():
-            Kp, Ki, Kd, tau = 2.0, 0.5, 1.0, 10.0
+            Kp, _Ki, _Kd, tau = 2.0, 0.5, 1.0, 10.0
         elif "pressure" in loop.name.lower():
-            Kp, Ki, Kd, tau = 3.0, 1.0, 0.5, 5.0
+            Kp, _Ki, _Kd, tau = 3.0, 1.0, 0.5, 5.0
         elif "flow" in loop.name.lower():
-            Kp, Ki, Kd, tau = 1.5, 0.8, 0.3, 3.0
+            Kp, _Ki, _Kd, tau = 1.5, 0.8, 0.3, 3.0
         elif "level" in loop.name.lower():
-            Kp, Ki, Kd, tau = 1.0, 0.3, 0.2, 15.0
+            Kp, _Ki, _Kd, tau = 1.0, 0.3, 0.2, 15.0
         else:
-            Kp, Ki, Kd, tau = 2.0, 0.5, 0.5, 8.0
+            Kp, _Ki, _Kd, tau = 2.0, 0.5, 0.5, 8.0
 
         # Step response simulation (first-order with PID)
         setpoint = 100.0
-        step_response = setpoint * (1 - np.exp(-t / tau))
+        setpoint * (1 - np.exp(-t / tau))
 
         # PID response (more realistic)
         # Second-order system response to step input
@@ -701,18 +753,18 @@ def make_control_simulation_plot(package: PlantDesignPackage) -> go.Figure:
             pid_response = setpoint * (1 - np.exp(-t / tau))
 
         # Disturbance response (rejection)
-        disturbance = 20.0 * np.exp(-(t - 30)**2 / 100)
+        disturbance = 20.0 * np.exp(-((t - 30) ** 2) / 100)
         disturbance_response = pid_response + disturbance * (1 - Kp * np.exp(-(t - 30) / (tau * 2)))
 
         # Create trace for setpoint
         trace_sp = go.Scatter(
             x=t,
             y=np.full_like(t, setpoint),
-            mode='lines',
-            name=f'{loop.tag} - Setpoint',
-            line=dict(color='#94a3b8', dash='dash', width=2),
+            mode="lines",
+            name=f"{loop.tag} - Setpoint",
+            line={"color": "#94a3b8", "dash": "dash", "width": 2},
             visible=(idx == 0),
-            showlegend=True
+            showlegend=True,
         )
         traces.append(trace_sp)
 
@@ -720,12 +772,12 @@ def make_control_simulation_plot(package: PlantDesignPackage) -> go.Figure:
         trace_pid = go.Scatter(
             x=t,
             y=pid_response,
-            mode='lines',
-            name=f'{loop.tag} - PID Response',
-            line=dict(color='#3b82f6', width=3),
+            mode="lines",
+            name=f"{loop.tag} - PID Response",
+            line={"color": "#3b82f6", "width": 3},
             visible=(idx == 0),
             showlegend=True,
-            hovertemplate='Time: %{x:.1f}s<br>Value: %{y:.2f}<extra></extra>'
+            hovertemplate="Time: %{x:.1f}s<br>Value: %{y:.2f}<extra></extra>",
         )
         traces.append(trace_pid)
 
@@ -733,12 +785,12 @@ def make_control_simulation_plot(package: PlantDesignPackage) -> go.Figure:
         trace_dist = go.Scatter(
             x=t,
             y=disturbance_response,
-            mode='lines',
-            name=f'{loop.tag} - With Disturbance',
-            line=dict(color='#ef4444', width=2, dash='dot'),
+            mode="lines",
+            name=f"{loop.tag} - With Disturbance",
+            line={"color": "#ef4444", "width": 2, "dash": "dot"},
             visible=(idx == 0),
             showlegend=True,
-            hovertemplate='Time: %{x:.1f}s<br>Value: %{y:.2f}<extra></extra>'
+            hovertemplate="Time: %{x:.1f}s<br>Value: %{y:.2f}<extra></extra>",
         )
         traces.append(trace_dist)
 
@@ -748,14 +800,11 @@ def make_control_simulation_plot(package: PlantDesignPackage) -> go.Figure:
         visibility[idx * 3 + 1] = True
         visibility[idx * 3 + 2] = True
 
-        button = dict(
-            label=loop.tag + ': ' + loop.name[:30],
-            method='update',
-            args=[
-                {'visible': visibility},
-                {'title.text': f'Control Loop Simulation: {loop.tag} - {loop.name}'}
-            ]
-        )
+        button = {
+            "label": loop.tag + ": " + loop.name[:30],
+            "method": "update",
+            "args": [{"visible": visibility}, {"title.text": f"Control Loop Simulation: {loop.tag} - {loop.name}"}],
+        }
         buttons.append(button)
 
     # Add traces for instrument responses
@@ -783,7 +832,7 @@ def make_control_simulation_plot(package: PlantDesignPackage) -> go.Figure:
         sensor_response[0] = 50.0
         dt = t[1] - t[0]
         for i in range(1, len(t)):
-            sensor_response[i] = sensor_response[i-1] + (true_value[i] - sensor_response[i-1]) * dt / tau_sensor
+            sensor_response[i] = sensor_response[i - 1] + (true_value[i] - sensor_response[i - 1]) * dt / tau_sensor
 
         # Noisy measurement
         noise = np.random.normal(0, 0.5, len(t))
@@ -793,36 +842,36 @@ def make_control_simulation_plot(package: PlantDesignPackage) -> go.Figure:
         trace_true = go.Scatter(
             x=t,
             y=true_value,
-            mode='lines',
-            name=f'{instrument.tag} - True Value',
-            line=dict(color='#10b981', width=2, dash='dash'),
+            mode="lines",
+            name=f"{instrument.tag} - True Value",
+            line={"color": "#10b981", "width": 2, "dash": "dash"},
             visible=False,
-            showlegend=True
+            showlegend=True,
         )
         traces.append(trace_true)
 
         trace_sensor = go.Scatter(
             x=t,
             y=sensor_response,
-            mode='lines',
-            name=f'{instrument.tag} - Sensor Response',
-            line=dict(color='#3b82f6', width=3),
+            mode="lines",
+            name=f"{instrument.tag} - Sensor Response",
+            line={"color": "#3b82f6", "width": 3},
             visible=False,
             showlegend=True,
-            hovertemplate='Time: %{x:.1f}s<br>Value: %{y:.2f}<extra></extra>'
+            hovertemplate="Time: %{x:.1f}s<br>Value: %{y:.2f}<extra></extra>",
         )
         traces.append(trace_sensor)
 
         trace_noisy = go.Scatter(
             x=t,
             y=noisy_measurement,
-            mode='lines',
-            name=f'{instrument.tag} - With Noise',
-            line=dict(color='#f59e0b', width=1, dash='dot'),
+            mode="lines",
+            name=f"{instrument.tag} - With Noise",
+            line={"color": "#f59e0b", "width": 1, "dash": "dot"},
             visible=False,
             showlegend=True,
             opacity=0.7,
-            hovertemplate='Time: %{x:.1f}s<br>Value: %{y:.2f}<extra></extra>'
+            hovertemplate="Time: %{x:.1f}s<br>Value: %{y:.2f}<extra></extra>",
         )
         traces.append(trace_noisy)
 
@@ -832,15 +881,12 @@ def make_control_simulation_plot(package: PlantDesignPackage) -> go.Figure:
         visibility[instrument_start_idx + idx * 3 + 1] = True
         visibility[instrument_start_idx + idx * 3 + 2] = True
 
-        var_name = instrument.measured_variable.replace('_', ' ').title()
-        button = dict(
-            label=instrument.tag + ': ' + var_name[:30],
-            method='update',
-            args=[
-                {'visible': visibility},
-                {'title.text': f'Instrument Response: {instrument.tag} - {var_name}'}
-            ]
-        )
+        var_name = instrument.measured_variable.replace("_", " ").title()
+        button = {
+            "label": instrument.tag + ": " + var_name[:30],
+            "method": "update",
+            "args": [{"visible": visibility}, {"title.text": f"Instrument Response: {instrument.tag} - {var_name}"}],
+        }
         buttons.append(button)
 
     # Create figure
@@ -848,66 +894,68 @@ def make_control_simulation_plot(package: PlantDesignPackage) -> go.Figure:
 
     # Update layout with dropdown menu
     fig.update_layout(
-        title=dict(
-            text=f'Control Loop Simulation: {package.control_loops[0].tag} - {package.control_loops[0].name}' if package.control_loops else 'No Control Loops',
-            font=dict(size=18, family="Arial", weight=700),
-        ),
-        xaxis=dict(
-            title='Time (seconds)',
-            gridcolor='#e5e7eb',
-            showgrid=True,
-            zeroline=False,
-        ),
-        yaxis=dict(
-            title='Process Variable (%)',
-            gridcolor='#e5e7eb',
-            showgrid=True,
-            zeroline=True,
-            zerolinecolor='#94a3b8',
-        ),
+        title={
+            "text": f"Control Loop Simulation: {package.control_loops[0].tag} - {package.control_loops[0].name}"
+            if package.control_loops
+            else "No Control Loops",
+            "font": {"size": 18, "family": "Arial", "weight": 700},
+        },
+        xaxis={
+            "title": "Time (seconds)",
+            "gridcolor": "#e5e7eb",
+            "showgrid": True,
+            "zeroline": False,
+        },
+        yaxis={
+            "title": "Process Variable (%)",
+            "gridcolor": "#e5e7eb",
+            "showgrid": True,
+            "zeroline": True,
+            "zerolinecolor": "#94a3b8",
+        },
         template="plotly_white",
-        hovermode='x unified',
+        hovermode="x unified",
         height=550,
-        margin=dict(l=60, r=20, t=100, b=60),
-        font=dict(size=12, family="Arial"),
-        legend=dict(
-            orientation="h",
-            yanchor="bottom",
-            y=1.02,
-            xanchor="right",
-            x=1,
-            bgcolor="rgba(255, 255, 255, 0.8)",
-            bordercolor="#cbd5e1",
-            borderwidth=1
-        ),
+        margin={"l": 60, "r": 20, "t": 100, "b": 60},
+        font={"size": 12, "family": "Arial"},
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "right",
+            "x": 1,
+            "bgcolor": "rgba(255, 255, 255, 0.8)",
+            "bordercolor": "#cbd5e1",
+            "borderwidth": 1,
+        },
         updatemenus=[
-            dict(
-                buttons=buttons,
-                direction="down",
-                pad={"r": 10, "t": 10},
-                showactive=True,
-                x=0.0,
-                xanchor="left",
-                y=1.15,
-                yanchor="top",
-                bgcolor="white",
-                bordercolor="#cbd5e1",
-                borderwidth=2,
-                font=dict(size=11)
-            )
+            {
+                "buttons": buttons,
+                "direction": "down",
+                "pad": {"r": 10, "t": 10},
+                "showactive": True,
+                "x": 0.0,
+                "xanchor": "left",
+                "y": 1.15,
+                "yanchor": "top",
+                "bgcolor": "white",
+                "bordercolor": "#cbd5e1",
+                "borderwidth": 2,
+                "font": {"size": 11},
+            }
         ],
         annotations=[
-            dict(
-                text="Select Control Loop or Instrument:",
-                showarrow=False,
-                x=0.0,
-                y=1.18,
-                xref="paper",
-                yref="paper",
-                align="left",
-                font=dict(size=13, weight=600)
-            )
-        ]
+            {
+                "text": "Select Control Loop or Instrument:",
+                "showarrow": False,
+                "x": 0.0,
+                "y": 1.18,
+                "xref": "paper",
+                "yref": "paper",
+                "align": "left",
+                "font": {"size": 13, "weight": 600},
+            }
+        ],
     )
 
     return fig

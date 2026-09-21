@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
 import numpy as np
 import plotly.graph_objects as go
@@ -9,8 +9,8 @@ from plotly.subplots import make_subplots
 from .plot_config import COLOR_SCALE_CATEGORICAL, add_uncertainty_envelope
 from .step3_models import Step3ExecutionBundle
 
-_SUBPLOT_MARGIN = dict(l=60, r=25, t=90, b=60)
-_SINGLE_MARGIN = dict(l=60, r=25, t=65, b=55)
+_SUBPLOT_MARGIN = {"l": 60, "r": 25, "t": 90, "b": 60}
+_SINGLE_MARGIN = {"l": 60, "r": 25, "t": 65, "b": 55}
 
 
 def _apply_event_lines(fig: go.Figure, events: Iterable[dict[str, object]], xref: str = "x") -> None:
@@ -39,31 +39,37 @@ def state_point_tradeoff(bundle: Step3ExecutionBundle) -> go.Figure:
     est_runtime = max(1.0, particles / 2.5e6)
     sp = bundle.state_point
     bars = {
-        "k-eff": sp.keff,
         "beta-eff": sp.beta_eff,
         "prompt lifetime (s)": sp.prompt_lifetime_s,
         "shutdown margin (pcm)": sp.shutdown_margin_pcm,
     }
     errors = {
-        "k-eff": sp.keff_sigma_pcm * 1e-5,
         "beta-eff": sp.beta_eff * 0.03,
         "prompt lifetime (s)": sp.prompt_lifetime_s * 0.05,
         "shutdown margin (pcm)": sp.shutdown_margin_pcm * 0.05,
     }
+    # k-eff only appears when a transport solve produced it. Plotting a placeholder bar with an
+    # error bar attached would assert both a value and a confidence interval that do not exist.
+    if sp.keff is not None:
+        bars = {"k-eff": sp.keff, **bars}
+        errors = {"k-eff": (sp.keff_sigma_pcm or 0.0) * 1e-5, **errors}
     fig = make_subplots(
-        rows=1, cols=2, column_widths=[0.58, 0.42],
+        rows=1,
+        cols=2,
+        column_widths=[0.58, 0.42],
         specs=[[{"type": "xy"}, {"type": "indicator"}]],
     )
     fig.add_trace(
         go.Bar(
             x=list(bars.keys()),
             y=list(bars.values()),
-            error_y=dict(type="data", array=list(errors.values()), visible=True, color="rgba(100,116,139,0.6)"),
+            error_y={"type": "data", "array": list(errors.values()), "visible": True, "color": "rgba(100,116,139,0.6)"},
             text=[f"{v:.4g}" for v in bars.values()],
             textposition="outside",
             marker_color=COLOR_SCALE_CATEGORICAL[0],
         ),
-        row=1, col=1,
+        row=1,
+        col=1,
     )
     fig.add_trace(
         go.Indicator(
@@ -72,7 +78,8 @@ def state_point_tradeoff(bundle: Step3ExecutionBundle) -> go.Figure:
             title={"text": "Relative MC cost index"},
             gauge={"axis": {"range": [0, max(10.0, est_runtime * 1.25)]}},
         ),
-        row=1, col=2,
+        row=1,
+        col=2,
     )
     fig.update_layout(
         title="State-point quality and Monte Carlo cost trade-off",
@@ -91,12 +98,12 @@ def branch_library(bundle: Step3ExecutionBundle) -> go.Figure:
             x=frame["fuel_temp_c"],
             y=frame["keff"],
             mode="markers",
-            marker=dict(
-                size=10,
-                color=frame["control_insertion_frac"],
-                colorscale="Viridis",
-                colorbar_title="Control frac",
-            ),
+            marker={
+                "size": 10,
+                "color": frame["control_insertion_frac"],
+                "colorscale": "Viridis",
+                "colorbar_title": "Control frac",
+            },
             customdata=frame[["moderator_temp_c", "density_frac", "beta_eff"]],
             hovertemplate=(
                 "Fuel T: %{x:.1f} C<br>k-eff: %{y:.5f}<br>"
@@ -119,7 +126,8 @@ def branch_library(bundle: Step3ExecutionBundle) -> go.Figure:
 def transient_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
     frame = bundle.transient_history
     fig = make_subplots(
-        rows=3, cols=1,
+        rows=3,
+        cols=1,
         shared_xaxes=True,
         vertical_spacing=0.08,
         subplot_titles=["Power and temperatures", "Reactivity balance", "Flow, trip, and drain state"],
@@ -132,7 +140,8 @@ def transient_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
     add_uncertainty_envelope(fig, x, y * 1.05, y * 0.95, COLOR_SCALE_CATEGORICAL[ci], row=1, col=1)
     fig.add_trace(
         go.Scatter(x=x, y=y, name="Power (pu)", line={"color": COLOR_SCALE_CATEGORICAL[ci]}),
-        row=1, col=1,
+        row=1,
+        col=1,
     )
     ci += 1
 
@@ -160,7 +169,8 @@ def transient_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
                 name=col_name.replace("rho_", "").replace("_pcm", "").replace("_", " "),
                 line={"color": color},
             ),
-            row=2, col=1,
+            row=2,
+            col=1,
         )
         ci += 1
 
@@ -186,7 +196,7 @@ def transient_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
         template="plotly_white",
         height=920,
         margin=_SUBPLOT_MARGIN,
-        legend=dict(orientation="h", yanchor="top", y=-0.07, xanchor="center", x=0.5),
+        legend={"orientation": "h", "yanchor": "top", "y": -0.07, "xanchor": "center", "x": 0.5},
     )
     fig.update_yaxes(title_text="pu / °C", row=1, col=1)
     fig.update_yaxes(title_text="pcm", row=2, col=1)
@@ -205,7 +215,8 @@ def precursor_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
         add_uncertainty_envelope(fig, frame["time_s"], y * 1.10, y * 0.90, color, row=1, col=1)
         fig.add_trace(
             go.Scatter(x=frame["time_s"], y=y, name=col.replace("precursor_", "").replace("_", " "), line={"color": color}),
-            row=1, col=1,
+            row=1,
+            col=1,
         )
         ci += 1
     for col in [c for c in frame.columns if c.startswith("group_")]:
@@ -214,7 +225,8 @@ def precursor_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
         add_uncertainty_envelope(fig, frame["time_s"], y * 1.10, y * 0.90, color, row=1, col=2)
         fig.add_trace(
             go.Scatter(x=frame["time_s"], y=y, name=col, line={"color": color}),
-            row=1, col=2,
+            row=1,
+            col=2,
         )
         ci += 1
     fig.update_layout(
@@ -222,7 +234,7 @@ def precursor_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
         template="plotly_white",
         height=480,
         margin=_SUBPLOT_MARGIN,
-        legend=dict(orientation="h", yanchor="top", y=-0.12, xanchor="center", x=0.5),
+        legend={"orientation": "h", "yanchor": "top", "y": -0.12, "xanchor": "center", "x": 0.5},
     )
     fig.update_xaxes(title_text="Time (s)")
     fig.update_yaxes(title_text="Inventory (a.u.)")
@@ -232,18 +244,26 @@ def precursor_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
 def chemistry_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
     frame = bundle.chemistry_history
     fig = make_subplots(
-        rows=1, cols=2,
+        rows=1,
+        cols=2,
         subplot_titles=["Off-gas and precipitation inventories", "Poisoning and redox indicators"],
     )
     ci = 0
-    for col in ["dissolved_noble_gas_kg", "holdup_noble_gas_kg", "dissolved_poison_kg", "precipitated_poison_kg", "precipitated_fissile_kg"]:
+    for col in [
+        "dissolved_noble_gas_kg",
+        "holdup_noble_gas_kg",
+        "dissolved_poison_kg",
+        "precipitated_poison_kg",
+        "precipitated_fissile_kg",
+    ]:
         if col in frame:
             color = COLOR_SCALE_CATEGORICAL[ci % 8]
             y = frame[col]
             add_uncertainty_envelope(fig, frame["time_s"], y * 1.10, y * 0.90, color, row=1, col=1)
             fig.add_trace(
                 go.Scatter(x=frame["time_s"], y=y, name=col.replace("_", " "), line={"color": color}),
-                row=1, col=1,
+                row=1,
+                col=1,
             )
             ci += 1
     for col in ["xenon_poison_frac", "redox_index"]:
@@ -251,7 +271,8 @@ def chemistry_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
             color = COLOR_SCALE_CATEGORICAL[ci % 8]
             fig.add_trace(
                 go.Scatter(x=frame["time_s"], y=frame[col], name=col.replace("_", " "), line={"color": color}),
-                row=1, col=2,
+                row=1,
+                col=2,
             )
             ci += 1
     fig.update_layout(
@@ -259,7 +280,7 @@ def chemistry_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
         template="plotly_white",
         height=480,
         margin=_SUBPLOT_MARGIN,
-        legend=dict(orientation="h", yanchor="top", y=-0.12, xanchor="center", x=0.5),
+        legend={"orientation": "h", "yanchor": "top", "y": -0.12, "xanchor": "center", "x": 0.5},
     )
     fig.update_xaxes(title_text="Time (s)")
     return fig
@@ -277,7 +298,8 @@ def depletion_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
             add_uncertainty_envelope(fig, frame["time_days"], y * 1.08, y * 0.92, color, row=1, col=1)
             fig.add_trace(
                 go.Scatter(x=frame["time_days"], y=y, name=col.replace("_", " "), line={"color": color}),
-                row=1, col=1,
+                row=1,
+                col=1,
             )
             ci += 1
     if "estimated_keff" in frame:
@@ -286,14 +308,16 @@ def depletion_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
         add_uncertainty_envelope(fig, frame["time_days"], y + 0.005, y - 0.005, color, row=1, col=2)
         fig.add_trace(
             go.Scatter(x=frame["time_days"], y=y, name="estimated k-eff", line={"color": color}),
-            row=1, col=2,
+            row=1,
+            col=2,
         )
         ci += 1
     if "reactivity_penalty_pcm" in frame:
         color = COLOR_SCALE_CATEGORICAL[ci % 8]
         fig.add_trace(
             go.Scatter(x=frame["time_days"], y=frame["reactivity_penalty_pcm"], name="reactivity penalty pcm", line={"color": color}),
-            row=1, col=2,
+            row=1,
+            col=2,
         )
         ci += 1
     fig.update_layout(
@@ -301,7 +325,7 @@ def depletion_dashboard(bundle: Step3ExecutionBundle) -> go.Figure:
         template="plotly_white",
         height=480,
         margin=_SUBPLOT_MARGIN,
-        legend=dict(orientation="h", yanchor="top", y=-0.12, xanchor="center", x=0.5),
+        legend={"orientation": "h", "yanchor": "top", "y": -0.12, "xanchor": "center", "x": 0.5},
     )
     fig.update_xaxes(title_text="Time (days)")
     return fig

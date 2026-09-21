@@ -1,18 +1,10 @@
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pandas as pd
 import streamlit as st
 from pydantic import ValidationError
 
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from msr_em import (  # noqa: E402
+from msr_em import (
     Step3Config,
     applicable_scenarios,
     build_step3_default_config,
@@ -25,17 +17,17 @@ from msr_em import (  # noqa: E402
     step3_scenario_label,
     synthesize_design,
 )
-from msr_em.analysis_trace import AnalysisTrace, record_step3_entry  # noqa: E402
-from msr_em.sensitivity import (  # noqa: E402
+from msr_em.analysis_trace import AnalysisTrace, record_step3_entry
+from msr_em.help_system import render_global_help_sidebar
+from msr_em.page_helpers import get_scope_payload, scope_badges, validate_scope_payload, validation_error_text
+from msr_em.sensitivity import (
     plot_sensitivity_bar,
     plot_sensitivity_stack,
     run_step3_sensitivity,
     step3_uncertain_params,
 )
-from msr_em.page_helpers import get_scope_payload, scope_badges, validate_scope_payload, validation_error_text  # noqa: E402
-from msr_em.step3_plotly import figures_for_bundle  # noqa: E402
-from msr_em.ui_theme import inject_pro_theme, render_card_grid, render_hero, render_kpi_row, render_contextual_help, render_help_box  # noqa: E402
-from msr_em.help_system import render_global_help_sidebar  # noqa: E402
+from msr_em.step3_plotly import figures_for_bundle
+from msr_em.ui_theme import inject_pro_theme, render_card_grid, render_contextual_help, render_help_box, render_hero, render_kpi_row
 
 
 def _get_trace(ss: dict) -> AnalysisTrace:
@@ -47,6 +39,7 @@ def _get_trace(ss: dict) -> AnalysisTrace:
 def _save_trace(ss: dict, trace: AnalysisTrace) -> None:
     ss["analysis_trace_entries"] = [e.to_dict() for e in trace.entries]
 
+
 # Inject professional theme
 inject_pro_theme()
 
@@ -56,13 +49,7 @@ render_global_help_sidebar()
 PLOTLY_CONFIG = {
     "displaylogo": False,
     "responsive": True,
-    "toImageButtonOptions": {
-        "format": "png",
-        "filename": "neutronics_results",
-        "height": 1000,
-        "width": 1600,
-        "scale": 2
-    }
+    "toImageButtonOptions": {"format": "png", "filename": "neutronics_results", "height": 1000, "width": 1600, "scale": 2},
 }
 
 render_hero(
@@ -101,7 +88,11 @@ render_hero(
 render_card_grid(
     [
         {"title": "Neutronics emphasis", "detail": ", ".join(profile.emphasized_metrics[:5])},
-        {"title": "Flowing-fuel flags", "detail": ", ".join(flag for flag in profile.modeling_flags if "kinetics" in flag or "chemistry" in flag or "precursor" in flag) or ", ".join(profile.modeling_flags[:4])},
+        {
+            "title": "Flowing-fuel flags",
+            "detail": ", ".join(flag for flag in profile.modeling_flags if "kinetics" in flag or "chemistry" in flag or "precursor" in flag)
+            or ", ".join(profile.modeling_flags[:4]),
+        },
         {"title": "Scenario cue", "detail": ", ".join(profile.recommended_transients[:4])},
     ],
     columns_per_row=3,
@@ -110,59 +101,139 @@ render_card_grid(
 render_help_box(
     "Step 3 Analysis Overview",
     "This page runs neutronics with flowing-fuel effects including delayed-neutron precursor transport, temperature feedback, depletion burnup, off-gas removal, and fission product precipitation. Engine selection: 'surrogate' uses fast reduced-order models, 'openmc_if_available' upgrades to Monte Carlo if OpenMC is installed, 'openmc_required' enforces full Monte Carlo.",
-    "☢️"
+    "☢️",
 )
 
 st.markdown("### Analysis Configuration")
 st.caption("Configure neutronics solver, kinetics parameters, chemistry models, and transient scenario")
 row1 = st.columns(4)
-mode = row1[0].selectbox("Runtime mode", ["exploratory", "engineering", "review", "custom"], index=["exploratory", "engineering", "review", "custom"].index(default_cfg.mode))
-engine = row1[1].selectbox("Engine", ["surrogate", "openmc_if_available", "openmc_required"], index=["surrogate", "openmc_if_available", "openmc_required"].index(default_cfg.monte_carlo.engine))
-scenario = row1[2].selectbox("Transient scenario", allowed_scenarios, format_func=step3_scenario_label, index=allowed_scenarios.index(default_cfg.transient.scenario) if default_cfg.transient.scenario in allowed_scenarios else 0)
-tally_resolution = row1[3].selectbox("Flux mesh resolution", ["low", "medium", "high"], index=["low", "medium", "high"].index(default_cfg.monte_carlo.tally_resolution))
+mode = row1[0].selectbox(
+    "Runtime mode",
+    ["exploratory", "engineering", "review", "custom"],
+    index=["exploratory", "engineering", "review", "custom"].index(default_cfg.mode),
+)
+engine = row1[1].selectbox(
+    "Engine",
+    ["surrogate", "openmc_if_available", "openmc_required"],
+    index=["surrogate", "openmc_if_available", "openmc_required"].index(default_cfg.monte_carlo.engine),
+)
+scenario = row1[2].selectbox(
+    "Transient scenario",
+    allowed_scenarios,
+    format_func=step3_scenario_label,
+    index=allowed_scenarios.index(default_cfg.transient.scenario) if default_cfg.transient.scenario in allowed_scenarios else 0,
+)
+tally_resolution = row1[3].selectbox(
+    "Flux mesh resolution", ["low", "medium", "high"], index=["low", "medium", "high"].index(default_cfg.monte_carlo.tally_resolution)
+)
 
 row2 = st.columns(5)
-particles_per_batch = int(row2[0].number_input("Particles / batch", min_value=1_000, value=int(default_cfg.monte_carlo.particles_per_batch), step=10_000))
+particles_per_batch = int(
+    row2[0].number_input("Particles / batch", min_value=1_000, value=int(default_cfg.monte_carlo.particles_per_batch), step=10_000)
+)
 inactive_batches = int(row2[1].number_input("Inactive batches", min_value=1, value=int(default_cfg.monte_carlo.inactive_batches), step=5))
 active_batches = int(row2[2].number_input("Active batches", min_value=1, value=int(default_cfg.monte_carlo.active_batches), step=5))
 seed = int(row2[3].number_input("Random seed", min_value=1, value=int(default_cfg.monte_carlo.seed), step=1))
-rel_err = float(row2[4].number_input("Relative error target (0 disables)", min_value=0.0, max_value=0.5, value=0.0 if default_cfg.monte_carlo.relative_error_target is None else float(default_cfg.monte_carlo.relative_error_target), step=0.001, format="%.3f"))
+rel_err = float(
+    row2[4].number_input(
+        "Relative error target (0 disables)",
+        min_value=0.0,
+        max_value=0.5,
+        value=0.0 if default_cfg.monte_carlo.relative_error_target is None else float(default_cfg.monte_carlo.relative_error_target),
+        step=0.001,
+        format="%.3f",
+    )
+)
 
 row3 = st.columns(5)
-delayed_groups = int(row3[0].selectbox("Delayed-neutron groups", [1, 2, 3, 6, 8], index=[1, 2, 3, 6, 8].index(default_cfg.kinetics.delayed_groups)))
-time_step_min_s = float(row3[1].number_input("Minimum time step (s)", min_value=0.001, value=float(default_cfg.kinetics.time_step_min_s), step=0.01, format="%.3f"))
-time_step_max_s = float(row3[2].number_input("Maximum time step (s)", min_value=0.01, value=float(default_cfg.kinetics.time_step_max_s), step=0.1))
-branch_refresh_threshold_pcm = float(row3[3].number_input("Branch refresh threshold (pcm)", min_value=1.0, value=float(default_cfg.kinetics.branch_refresh_threshold_pcm), step=25.0))
+delayed_groups = int(
+    row3[0].selectbox("Delayed-neutron groups", [1, 2, 3, 6, 8], index=[1, 2, 3, 6, 8].index(default_cfg.kinetics.delayed_groups))
+)
+time_step_min_s = float(
+    row3[1].number_input(
+        "Minimum time step (s)", min_value=0.001, value=float(default_cfg.kinetics.time_step_min_s), step=0.01, format="%.3f"
+    )
+)
+time_step_max_s = float(
+    row3[2].number_input("Maximum time step (s)", min_value=0.01, value=float(default_cfg.kinetics.time_step_max_s), step=0.1)
+)
+branch_refresh_threshold_pcm = float(
+    row3[3].number_input(
+        "Branch refresh threshold (pcm)", min_value=1.0, value=float(default_cfg.kinetics.branch_refresh_threshold_pcm), step=25.0
+    )
+)
 end_time_s = float(row3[4].number_input("Transient end time (s)", min_value=10.0, value=float(default_cfg.transient.end_time_s), step=60.0))
 
 row4 = st.columns(5)
 event_time_s = float(row4[0].number_input("Event time (s)", min_value=1.0, value=float(default_cfg.transient.event_time_s), step=10.0))
-load_follow_target_frac = float(row4[1].number_input("Load-follow target fraction", min_value=0.05, max_value=1.25, value=float(default_cfg.transient.load_follow_target_frac), step=0.05))
-reactivity_step_pcm = float(row4[2].number_input("Reactivity step (pcm)", min_value=-2500.0, max_value=2500.0, value=float(default_cfg.transient.reactivity_step_pcm), step=25.0))
-operator_action_time_s = float(row4[3].number_input("Operator action time (s)", min_value=1.0, value=float(default_cfg.transient.operator_action_time_s), step=10.0))
-minimum_output_dt_s = float(row4[4].number_input("Minimum output cadence (s)", min_value=0.1, value=float(default_cfg.transient.minimum_output_dt_s), step=0.1))
+load_follow_target_frac = float(
+    row4[1].number_input(
+        "Load-follow target fraction", min_value=0.05, max_value=1.25, value=float(default_cfg.transient.load_follow_target_frac), step=0.05
+    )
+)
+reactivity_step_pcm = float(
+    row4[2].number_input(
+        "Reactivity step (pcm)", min_value=-2500.0, max_value=2500.0, value=float(default_cfg.transient.reactivity_step_pcm), step=25.0
+    )
+)
+operator_action_time_s = float(
+    row4[3].number_input("Operator action time (s)", min_value=1.0, value=float(default_cfg.transient.operator_action_time_s), step=10.0)
+)
+minimum_output_dt_s = float(
+    row4[4].number_input("Minimum output cadence (s)", min_value=0.1, value=float(default_cfg.transient.minimum_output_dt_s), step=0.1)
+)
 
 with st.expander("Chemistry, depletion, and advanced settings"):
     c1, c2, c3, c4 = st.columns(4)
     depletion_enabled = bool(c1.checkbox("Enable depletion", value=bool(default_cfg.depletion.enabled)))
     depletion_steps = int(c2.number_input("Depletion steps", min_value=1, value=int(default_cfg.depletion.steps), step=1))
-    depletion_step_days = float(c3.number_input("Days per depletion step", min_value=1.0, value=float(default_cfg.depletion.step_days), step=1.0))
-    depletion_power_fraction = float(c4.number_input("Depletion power fraction", min_value=0.05, max_value=1.2, value=float(default_cfg.depletion.power_fraction), step=0.05))
+    depletion_step_days = float(
+        c3.number_input("Days per depletion step", min_value=1.0, value=float(default_cfg.depletion.step_days), step=1.0)
+    )
+    depletion_power_fraction = float(
+        c4.number_input(
+            "Depletion power fraction", min_value=0.05, max_value=1.2, value=float(default_cfg.depletion.power_fraction), step=0.05
+        )
+    )
 
     c5, c6, c7, c8 = st.columns(4)
     include_online_processing = bool(c5.checkbox("Include online processing", value=bool(default_cfg.depletion.include_online_processing)))
-    offgas_model = c6.selectbox("Off-gas model", ["disabled", "simple", "dynamic"], index=["disabled", "simple", "dynamic"].index(default_cfg.chemistry.offgas_model))
-    precipitation_model = c7.selectbox("Precipitation model", ["none", "solubility", "gibbs_pseudo_equilibrium"], index=["none", "solubility", "gibbs_pseudo_equilibrium"].index(default_cfg.chemistry.precipitation_model))
+    offgas_model = c6.selectbox(
+        "Off-gas model",
+        ["disabled", "simple", "dynamic"],
+        index=["disabled", "simple", "dynamic"].index(default_cfg.chemistry.offgas_model),
+    )
+    precipitation_model = c7.selectbox(
+        "Precipitation model",
+        ["none", "solubility", "gibbs_pseudo_equilibrium"],
+        index=["none", "solubility", "gibbs_pseudo_equilibrium"].index(default_cfg.chemistry.precipitation_model),
+    )
     enable_gibbs_backend = bool(c8.checkbox("Enable Gibbs-style backend", value=bool(default_cfg.chemistry.enable_gibbs_backend)))
 
     c9, c10, c11, c12 = st.columns(4)
-    offgas_stripping_factor = float(c9.number_input("Off-gas stripping factor", min_value=0.0, value=float(default_cfg.chemistry.offgas_stripping_factor), step=0.05))
-    holdup_volume_m3 = float(c10.number_input("Holdup volume (m3)", min_value=0.0, value=float(default_cfg.chemistry.holdup_volume_m3), step=0.1))
+    offgas_stripping_factor = float(
+        c9.number_input("Off-gas stripping factor", min_value=0.0, value=float(default_cfg.chemistry.offgas_stripping_factor), step=0.05)
+    )
+    holdup_volume_m3 = float(
+        c10.number_input("Holdup volume (m3)", min_value=0.0, value=float(default_cfg.chemistry.holdup_volume_m3), step=0.1)
+    )
     cleanup_factor = float(c11.number_input("Cleanup factor", min_value=0.0, value=float(default_cfg.chemistry.cleanup_factor), step=0.05))
-    line_blockage_fraction = float(c12.number_input("Line blockage fraction", min_value=0.0, max_value=1.0, value=float(default_cfg.transient.line_blockage_fraction), step=0.05))
+    line_blockage_fraction = float(
+        c12.number_input(
+            "Line blockage fraction", min_value=0.0, max_value=1.0, value=float(default_cfg.transient.line_blockage_fraction), step=0.05
+        )
+    )
 
     c13, c14, c15 = st.columns(3)
-    air_ingress_rate_frac_per_s = float(c13.number_input("Air ingress rate fraction / s", min_value=0.0, value=float(default_cfg.transient.air_ingress_rate_frac_per_s), step=0.0001, format="%.4f"))
+    air_ingress_rate_frac_per_s = float(
+        c13.number_input(
+            "Air ingress rate fraction / s",
+            min_value=0.0,
+            value=float(default_cfg.transient.air_ingress_rate_frac_per_s),
+            step=0.0001,
+            format="%.4f",
+        )
+    )
     trip_logic_enabled = bool(c14.checkbox("Trip logic enabled", value=bool(default_cfg.controls.trip_logic_enabled)))
     operator_actions_enabled = bool(c15.checkbox("Operator actions enabled", value=bool(default_cfg.controls.operator_actions_enabled)))
 
@@ -237,7 +308,7 @@ if run_clicked:
     except ValidationError as exc:
         st.error("Step 3 configuration is invalid.")
         st.code(validation_error_text(exc), language="text")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         st.error(f"Step 3 failed: {exc}")
 
 bundle = st.session_state.get("step3_bundle")
@@ -250,12 +321,33 @@ export_bytes = build_step3_export_bundle(scope, package, bundle)
 metadata_json = bundle_to_json(bundle)
 metadata_yaml = bundle_to_yaml(bundle)
 
-render_kpi_row([
-    {"label": "k-eff", "value": f"{bundle.state_point.keff:.5f}", "detail": f"±{bundle.state_point.keff_sigma_pcm:.0f} pcm statistical proxy"},
-    {"label": "beta-eff", "value": f"{bundle.state_point.beta_eff:.5f}", "detail": "Effective delayed-neutron fraction"},
-    {"label": "Peak power", "value": f"{bundle.transient_summary.peak_power_frac:.2f} pu", "detail": bundle.transient_summary.scenario.replace("_", " ")},
-    {"label": "Peak fuel temp", "value": f"{bundle.transient_summary.peak_fuel_temp_c:.1f} C", "detail": "Transient maximum"},
-])
+_keff = bundle.state_point.keff
+_keff_sigma = bundle.state_point.keff_sigma_pcm
+if _keff is None:
+    _keff_kpi = {
+        "label": "k-eff",
+        "value": "not solved",
+        "detail": f"{bundle.state_point.engine_used} — no transport solve",
+    }
+else:
+    _keff_kpi = {
+        "label": "k-eff",
+        "value": f"{_keff:.5f}",
+        "detail": f"±{_keff_sigma:.0f} pcm" if _keff_sigma is not None else "no statistical uncertainty available",
+    }
+
+render_kpi_row(
+    [
+        _keff_kpi,
+        {"label": "beta-eff", "value": f"{bundle.state_point.beta_eff:.5f}", "detail": "Effective delayed-neutron fraction"},
+        {
+            "label": "Peak power",
+            "value": f"{bundle.transient_summary.peak_power_frac:.2f} pu",
+            "detail": bundle.transient_summary.scenario.replace("_", " "),
+        },
+        {"label": "Peak fuel temp", "value": f"{bundle.transient_summary.peak_fuel_temp_c:.1f} C", "detail": "Transient maximum"},
+    ]
+)
 
 if bundle.warnings:
     with st.expander("Warnings and execution notes", expanded=True):
@@ -270,7 +362,18 @@ st.download_button(
     use_container_width=True,
 )
 
-tabs = st.tabs(["State point", "Flux maps", "Transient dashboard", "Precursor & chemistry", "Depletion", "Raw exports", "📋 Analysis Trace", "📉 Sensitivity Analysis"])
+tabs = st.tabs(
+    [
+        "State point",
+        "Flux maps",
+        "Transient dashboard",
+        "Precursor & chemistry",
+        "Depletion",
+        "Raw exports",
+        "📋 Analysis Trace",
+        "📉 Sensitivity Analysis",
+    ]
+)
 
 with tabs[0]:
     st.plotly_chart(figures["state_point_tradeoff"], use_container_width=True, config=PLOTLY_CONFIG)
@@ -288,8 +391,11 @@ with tabs[1]:
         cols = st.columns(min(3, len(bundle.flux_snapshots)))
         for idx, (key, array) in enumerate(bundle.flux_snapshots.items()):
             with cols[idx % len(cols)]:
-                from msr_em.step3_plotly import flux_heatmap  # local import to avoid clutter  # noqa: E402
-                st.plotly_chart(flux_heatmap(array, key.replace("_", " ").title(), "x", "y"), use_container_width=True, config=PLOTLY_CONFIG)
+                from msr_em.step3_plotly import flux_heatmap  # local import to avoid clutter
+
+                st.plotly_chart(
+                    flux_heatmap(array, key.replace("_", " ").title(), "x", "y"), use_container_width=True, config=PLOTLY_CONFIG
+                )
 
 with tabs[2]:
     st.plotly_chart(figures["transient_dashboard"], use_container_width=True, config=PLOTLY_CONFIG)
@@ -310,11 +416,29 @@ with tabs[4]:
     st.dataframe(bundle.depletion_history, use_container_width=True, hide_index=True)
 
 with tabs[5]:
-    st.download_button("Download OpenMC starter deck", bundle.openmc_script, file_name=f"{package.variant_id}_openmc_step3.py", mime="text/x-python", use_container_width=True)
+    st.download_button(
+        "Download OpenMC starter deck",
+        bundle.openmc_script,
+        file_name=f"{package.variant_id}_openmc_step3.py",
+        mime="text/x-python",
+        use_container_width=True,
+    )
     st.text_area("Step 3 metadata YAML", metadata_yaml, height=280)
     st.text_area("Step 3 metadata JSON", metadata_json, height=280)
-    st.download_button("Download transient history CSV", bundle.transient_history.to_csv(index=False), file_name=f"{package.variant_id}_step3_transient_history.csv", mime="text/csv", use_container_width=True)
-    st.download_button("Download depletion history CSV", bundle.depletion_history.to_csv(index=False), file_name=f"{package.variant_id}_step3_depletion_history.csv", mime="text/csv", use_container_width=True)
+    st.download_button(
+        "Download transient history CSV",
+        bundle.transient_history.to_csv(index=False),
+        file_name=f"{package.variant_id}_step3_transient_history.csv",
+        mime="text/csv",
+        use_container_width=True,
+    )
+    st.download_button(
+        "Download depletion history CSV",
+        bundle.depletion_history.to_csv(index=False),
+        file_name=f"{package.variant_id}_step3_depletion_history.csv",
+        mime="text/csv",
+        use_container_width=True,
+    )
 
 with tabs[6]:
     st.markdown("**Analysis Run Trace — Neutronics & Kinetics**")
@@ -344,7 +468,7 @@ with tabs[6]:
             _save_trace(st.session_state, loaded)
             st.success(f"Loaded {len(loaded)} trace entries.")
             st.rerun()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             st.error(f"Could not load trace: {exc}")
 
 with tabs[7]:
@@ -355,7 +479,9 @@ with tabs[7]:
         "ranges below. Sensitivity indices (normalized SRC², first-order Sobol proxy) sum to 1 "
         "at every time step, enabling a sensitivity-budget stacked-area visualization."
     )
-    st.info("Sensitivity sweeps force **exploratory / surrogate** mode regardless of the mode used for the displayed result above.", icon="ℹ️")
+    st.info(
+        "Sensitivity sweeps force **exploratory / surrogate** mode regardless of the mode used for the displayed result above.", icon="ℹ️"
+    )
 
     all_params_s3 = step3_uncertain_params(bundle)
     param_names_s3 = [p.name for p in all_params_s3]
@@ -363,9 +489,16 @@ with tabs[7]:
 
     th = bundle.transient_history
     qoi_candidates_s3 = [
-        c for c in ["power_frac", "fuel_temp_c", "moderator_temp_c",
-                    "structure_temp_c", "secondary_temp_c",
-                    "primary_flow_frac", "secondary_flow_frac"]
+        c
+        for c in [
+            "power_frac",
+            "fuel_temp_c",
+            "moderator_temp_c",
+            "structure_temp_c",
+            "secondary_temp_c",
+            "primary_flow_frac",
+            "secondary_flow_frac",
+        ]
         if c in th.columns
     ] + [c for c in th.columns if c.startswith("rho_") and c.endswith("_pcm")]
 
@@ -385,15 +518,17 @@ with tabs[7]:
             format_func=lambda c: c.replace("_", " ").title(),
             key="s3_sa_qoi",
         )
-        n_sa_s3 = int(sa_cols_s3[2].number_input(
-            "LHS samples (N)",
-            min_value=max(len(selected_s3) + 4, 10) if selected_s3 else 10,
-            max_value=200,
-            value=40,
-            step=5,
-            key="s3_sa_n",
-            help="Each sample re-runs Step 3 in exploratory/surrogate mode.",
-        ))
+        n_sa_s3 = int(
+            sa_cols_s3[2].number_input(
+                "LHS samples (N)",
+                min_value=max(len(selected_s3) + 4, 10) if selected_s3 else 10,
+                max_value=200,
+                value=40,
+                step=5,
+                key="s3_sa_n",
+                help="Each sample re-runs Step 3 in exploratory/surrogate mode.",
+            )
+        )
         for p in all_params_s3:
             if p.name in (selected_s3 or []):
                 st.caption(f"**{p.label}**: [{p.lower:.3g}, {p.upper:.3g}]{' ' + p.units if p.units else ''} — {p.description}")
@@ -410,7 +545,12 @@ with tabs[7]:
                 sel_params_s3 = [p for p in all_params_s3 if p.name in selected_s3]
                 _prog_bar_s3 = st.progress(0, text="Running LHS samples…")
                 result_s3 = run_step3_sensitivity(
-                    scope, package, bundle.config, sel_params_s3, qoi_s3, n_sa_s3,
+                    scope,
+                    package,
+                    bundle.config,
+                    sel_params_s3,
+                    qoi_s3,
+                    n_sa_s3,
                     bundle=bundle,
                     progress_cb=lambda v: _prog_bar_s3.progress(v, text=f"Sample {int(v * n_sa_s3)}/{n_sa_s3}…"),
                 )
@@ -419,7 +559,10 @@ with tabs[7]:
                     st.error("Sensitivity analysis failed — too many failed runs or constant QoI output. Try a different scenario or QoI.")
                 else:
                     st.session_state["s3_sensitivity_result"] = {
-                        "df": result_s3, "params": sel_params_s3, "qoi": qoi_s3, "n": n_sa_s3,
+                        "df": result_s3,
+                        "params": sel_params_s3,
+                        "qoi": qoi_s3,
+                        "n": n_sa_s3,
                     }
 
         cached_s3 = st.session_state.get("s3_sensitivity_result")
@@ -427,12 +570,16 @@ with tabs[7]:
             res_s3 = cached_s3
             st.success(f"Sensitivity computed with N={res_s3['n']} samples. QoI: **{res_s3['qoi'].replace('_', ' ').title()}**")
             st.plotly_chart(
-                plot_sensitivity_stack(res_s3["df"], res_s3["params"], "Step 3 — Sensitivity Budget", res_s3["qoi"].replace("_", " ").title()),
-                use_container_width=True, config=PLOTLY_CONFIG,
+                plot_sensitivity_stack(
+                    res_s3["df"], res_s3["params"], "Step 3 — Sensitivity Budget", res_s3["qoi"].replace("_", " ").title()
+                ),
+                use_container_width=True,
+                config=PLOTLY_CONFIG,
             )
             st.plotly_chart(
                 plot_sensitivity_bar(res_s3["df"], res_s3["params"], "Step 3", res_s3["qoi"].replace("_", " ").title()),
-                use_container_width=True, config=PLOTLY_CONFIG,
+                use_container_width=True,
+                config=PLOTLY_CONFIG,
             )
             with st.expander("Raw sensitivity indices (time series)"):
                 st.dataframe(res_s3["df"].round(4), use_container_width=True, hide_index=True)

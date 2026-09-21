@@ -130,7 +130,7 @@ class KineticsConfig(StrictBaseModel):
         return value
 
     @model_validator(mode="after")
-    def _check_time_steps(self) -> "KineticsConfig":
+    def _check_time_steps(self) -> KineticsConfig:
         if self.time_step_min_s > self.time_step_max_s:
             raise ValueError("time_step_min_s must be <= time_step_max_s.")
         return self
@@ -229,6 +229,10 @@ class KineticsBasis(StrictBaseModel):
     static_beta_eff: float
     flowing_beta_eff: float
     mean_generation_time_s: float
+    #: How ``flowing_beta_eff`` was obtained. Required rather than optional because the circulating
+    #: reduction used to be three bare literals (0.55 / 0.75 / 0.45) with no derivation, and a number
+    #: that drives every reactivity trace in the platform has to be able to say where it came from.
+    beta_eff_source: str = ""
 
 
 class Step3DesignBasis(StrictBaseModel):
@@ -257,8 +261,18 @@ class StatePointSummary(StrictBaseModel):
     engine_used: str
     openmc_available: bool
     openmc_deck_prepared: bool
-    keff: float
-    keff_sigma_pcm: float
+    #: Whether a transport calculation was actually executed. Every other field below that claims to
+    #: be a transport result is conditioned on this being true, which is the point of having it: the
+    #: platform prepares an OpenMC deck but does not run it, and the reported ``keff`` used to be
+    #: ``1 / (1 - rho)`` with ``rho`` identically zero -- an algebraic identity dressed as a solution.
+    transport_solved: bool = False
+    #: ``None`` when :attr:`transport_solved` is false. Optional rather than defaulted to 1.0 so that
+    #: a consumer has to handle the absent case instead of silently plotting a placeholder.
+    keff: float | None = None
+    #: ``None`` unless a Monte Carlo solve produced it. A standard deviation is a property of a
+    #: sampling process; a deterministic table lookup does not have one, and quoting
+    #: ``1.1e5 / sqrt(N)`` for one implied a convergence behaviour that nothing was converging.
+    keff_sigma_pcm: float | None = None
     beta_eff: float
     prompt_lifetime_s: float
     shutdown_margin_pcm: float

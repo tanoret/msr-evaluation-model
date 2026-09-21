@@ -1,10 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from html import escape
-from typing import Iterable
 
 import streamlit as st
-
 
 PRO_CSS = """
 <style>
@@ -420,7 +419,7 @@ def render_card_grid(cards: list[dict[str, str]], columns_per_row: int = 3) -> N
                     "</div>",
                     unsafe_allow_html=True,
                 )
-        for col in cols[len(row):]:
+        for col in cols[len(row) :]:
             with col:
                 st.empty()
 
@@ -428,9 +427,7 @@ def render_card_grid(cards: list[dict[str, str]], columns_per_row: int = 3) -> N
 def render_section_header(title: str, description: str | None = None) -> None:
     """Render a professional section header with optional description."""
     st.markdown(
-        "<div class='msr-section-header'>"
-        f"<h3>{escape(title)}</h3>"
-        "</div>",
+        f"<div class='msr-section-header'><h3>{escape(title)}</h3></div>",
         unsafe_allow_html=True,
     )
     if description:
@@ -463,8 +460,8 @@ def render_contextual_help(page_name: str) -> None:
                 "Model boundary determines simulation scope and fidelity",
                 "Metrics step defines what you want to measure and optimize",
                 "Safety basis establishes acceptance criteria",
-                "Review step validates and exports your complete scope"
-            ]
+                "Review step validates and exports your complete scope",
+            ],
         },
         "dashboard": {
             "title": "Program Dashboard",
@@ -473,8 +470,8 @@ def render_contextual_help(page_name: str) -> None:
                 "Variant intelligence shows AI-derived insights about your configuration",
                 "Activation matrix displays which modules and features are enabled",
                 "Component count indicates design synthesis progress",
-                "Priority transients suggest recommended analysis scenarios"
-            ]
+                "Priority transients suggest recommended analysis scenarios",
+            ],
         },
         "plant_designer": {
             "title": "Step 2: Plant Designer",
@@ -484,8 +481,8 @@ def render_contextual_help(page_name: str) -> None:
                 "3D CAD view shows parametric layout",
                 "Control loops and trips are generated from design rules",
                 "Export bundle includes all design artifacts",
-                "System network visualizes major fluid and signal paths"
-            ]
+                "System network visualizes major fluid and signal paths",
+            ],
         },
         "simulation": {
             "title": "Simulation Lab",
@@ -495,8 +492,8 @@ def render_contextual_help(page_name: str) -> None:
                 "Adjust duration and time step for resolution vs. speed",
                 "Event time controls when the initiating event occurs",
                 "Dashboard shows thermal, flow, and protection response",
-                "Export CSV for detailed post-processing"
-            ]
+                "Export CSV for detailed post-processing",
+            ],
         },
         "neutronics": {
             "title": "Step 3: Neutronics & Kinetics",
@@ -506,8 +503,8 @@ def render_contextual_help(page_name: str) -> None:
                 "Delayed-neutron groups: 6 is standard, 8 for high fidelity",
                 "Depletion simulates burnup over time",
                 "Off-gas and precipitation model fission product behavior",
-                "Export bundle includes OpenMC starter deck"
-            ]
+                "Export bundle includes OpenMC starter deck",
+            ],
         },
         "thermal": {
             "title": "Step 4: Thermal-Hydraulics",
@@ -517,8 +514,8 @@ def render_contextual_help(page_name: str) -> None:
                 "Phase-change mode enables freeze plug modeling",
                 "Mechanical screening provides stress and fatigue estimates",
                 "Energy balance tab verifies conservation",
-                "Regime dashboard shows flow transition behavior"
-            ]
+                "Regime dashboard shows flow transition behavior",
+            ],
         },
     }
 
@@ -526,9 +523,9 @@ def render_contextual_help(page_name: str) -> None:
         if page_name in help_content:
             info = help_content[page_name]
             st.markdown(f"### {info['title']}")
-            st.markdown(info['description'])
+            st.markdown(info["description"])
             st.markdown("#### Key Tips:")
-            for tip in info['tips']:
+            for tip in info["tips"]:
                 st.markdown(f"- {tip}")
         else:
             st.markdown("### General Help")
@@ -632,7 +629,6 @@ def render_progress_tracker(steps: list[dict[str, str]], current_step: int = 0) 
     for idx, step in enumerate(steps):
         is_completed = idx < current_step
         is_current = idx == current_step
-        is_future = idx > current_step
 
         # Step circle
         if is_completed:
@@ -712,7 +708,9 @@ def render_metric_comparison(metrics: list[dict[str, str]]) -> None:
                     if change_pct > 0:
                         change_html = f"<div style='color: #047857; font-size: 0.85rem; margin-top: 0.25rem;'>▲ {change_pct:.1f}%</div>"
                     elif change_pct < 0:
-                        change_html = f"<div style='color: #b91c1c; font-size: 0.85rem; margin-top: 0.25rem;'>▼ {abs(change_pct):.1f}%</div>"
+                        change_html = (
+                            f"<div style='color: #b91c1c; font-size: 0.85rem; margin-top: 0.25rem;'>▼ {abs(change_pct):.1f}%</div>"
+                        )
                     else:
                         change_html = "<div style='color: #64748b; font-size: 0.85rem; margin-top: 0.25rem;'>─ 0%</div>"
                 except (ValueError, ZeroDivisionError):

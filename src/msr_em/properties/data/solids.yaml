@@ -1,0 +1,176 @@
+# Structural and moderator solid properties.
+#
+# TEMPERATURE IS KELVIN IN EVERY CORRELATION IN THIS FILE, matching salts.yaml. Conversion from the
+# Celsius used by the legacy engines happens once, in properties.solid().
+#
+# `source` must be a key in properties/citations.py. `method` records how the number was obtained and
+# is the field that keeps a weakly-founded value visible. Read it before trusting a number.
+#
+# Two honest statements are encoded here that the pre-P1 code obscured:
+#
+#   1. Graphite specific heat is strongly temperature dependent. The pre-P1 engine used a single
+#      710 J/(kg K) — roughly the 300 K value — for a component operating at 900-1000 K, where the
+#      true value is ~1700-1800 J/(kg K). That 2.4x error went directly into graphite thermal
+#      inertia and therefore into every decay-heat ride-through result. Butland-Maddison is used
+#      here because it is an evaluation of the measurement set rather than a single experiment, and
+#      because its published form needs powers from +1 down to -4, which is why the power_series
+#      form in correlations.py supports negative exponents.
+#
+#   2. Hastelloy N (Alloy N, UNS N10003) has NO ASME Section III Division 5 Class A allowable
+#      stress. It is not code-qualified for that service. This is a real and well-known licensing
+#      gap for fluoride-salt reactors, not an oversight in this file. The allowable values below are
+#      ORNL-reported strength data, and their `method` says so explicitly. Do not relabel them as
+#      code allowables.
+
+graphite:
+  label: Nuclear graphite (H-451 grade property basis)
+  aliases: [nuclear_graphite, moderator_graphite, h451]
+  melting_point_k: 3900.0         # sublimation; present only so margin checks have a finite bound
+  boiling_point_k: 4300.0
+  phase_source: doe_htgr_88111
+  confidence: high
+  properties:
+    specific_heat:
+      # Butland and Maddison (1973) evaluation, published in cal/(g K); `scale` converts to SI so the
+      # coefficients below can be checked against the paper verbatim without unit arithmetic.
+      form: power_series
+      terms:
+        - [0.54212, 0]
+        - [-2.42667e-6, 1]
+        - [-90.2725, -1]
+        - [-43449.3, -2]
+        - [1.59309e7, -3]
+        - [-1.43688e9, -4]
+      scale: 4184.0
+      unit: J/(kg K)
+      T_range_k: [300.0, 3000.0]
+      relative_sigma: 0.03
+      source: butland_maddison_1973
+      method: recommended_evaluation_of_measurement_set
+    density:
+      form: power_series
+      terms: [[1740.0, 0]]
+      unit: kg/m3
+      T_range_k: [300.0, 1200.0]
+      relative_sigma: 0.03
+      source: doe_htgr_88111
+      method: h451_grade_bulk_density
+    thermal_conductivity:
+      # Unirradiated H-451 with-grain conductivity falls steeply with temperature. Irradiation
+      # degrades this further by a factor that depends on fluence and is NOT modelled here.
+      form: power_series
+      terms: [[218.0, 0], [-0.135, 1]]
+      unit: W/(m K)
+      T_range_k: [600.0, 1200.0]
+      relative_sigma: 0.15
+      source: doe_htgr_88111
+      method: linear_fit_to_unirradiated_h451_with_grain_data_ignores_irradiation_degradation
+    thermal_expansion:
+      form: power_series
+      terms: [[4.5e-6, 0]]
+      unit: 1/K
+      T_range_k: [300.0, 1200.0]
+      relative_sigma: 0.10
+      source: doe_htgr_88111
+      method: h451_with_grain_mean_coefficient
+    youngs_modulus:
+      form: power_series
+      terms: [[11.0e9, 0]]
+      unit: Pa
+      T_range_k: [300.0, 1200.0]
+      relative_sigma: 0.15
+      source: doe_htgr_88111
+      method: h451_grade_room_temperature_modulus_held_constant
+    poisson_ratio:
+      form: power_series
+      terms: [[0.18, 0]]
+      unit: dimensionless
+      T_range_k: [300.0, 1200.0]
+      relative_sigma: 0.15
+      source: doe_htgr_88111
+      method: h451_grade_value
+    allowable_stress:
+      # Graphite is a brittle ceramic whose design stress under ASME III-5 Subsection HHA is set by a
+      # statistical (Weibull) treatment of the grade's strength distribution at a target failure
+      # probability, against a specified stress state. That evaluation has NOT been performed here.
+      # This is a handbook strength scaled by a blanket factor, which is a scoping number only.
+      form: power_series
+      terms: [[14.0e6, 0]]
+      unit: Pa
+      T_range_k: [300.0, 1200.0]
+      relative_sigma: 0.25
+      source: doe_htgr_88111
+      method: handbook_strength_not_a_statistical_hha_design_allowable
+
+hastelloy_n:
+  label: Hastelloy N / Alloy N (UNS N10003)
+  aliases: [alloy_n, alloy_n_or_equivalent, inor_8, vessel_alloy]
+  melting_point_k: 1573.0         # ~1300-1400 C solidus range
+  boiling_point_k: 3000.0
+  phase_source: haynes_hastelloy_n_h2052
+  confidence: high
+  properties:
+    specific_heat:
+      form: power_series
+      terms: [[420.0, 0], [0.19, 1]]
+      unit: J/(kg K)
+      T_range_k: [300.0, 1200.0]
+      relative_sigma: 0.08
+      source: haynes_hastelloy_n_h2052
+      method: linear_fit_to_datasheet_table
+    density:
+      form: power_series
+      terms: [[8860.0, 0]]
+      unit: kg/m3
+      T_range_k: [300.0, 1200.0]
+      relative_sigma: 0.02
+      source: haynes_hastelloy_n_h2052
+      method: datasheet_room_temperature_density
+    thermal_conductivity:
+      form: power_series
+      terms: [[9.3, 0], [0.0152, 1]]
+      unit: W/(m K)
+      T_range_k: [300.0, 1200.0]
+      relative_sigma: 0.10
+      source: haynes_hastelloy_n_h2052
+      method: linear_fit_to_datasheet_table
+    thermal_expansion:
+      form: power_series
+      terms: [[1.25e-5, 0]]
+      unit: 1/K
+      T_range_k: [300.0, 1200.0]
+      relative_sigma: 0.08
+      source: haynes_hastelloy_n_h2052
+      method: mean_coefficient_over_operating_range
+    youngs_modulus:
+      # The pre-P1 code held this at a constant 180 GPa. The datasheet endpoints are ~222 GPa near
+      # room temperature falling to ~178 GPa by 700 C — a ~20 % reduction that matters for thermal
+      # stress. This is a two-point linear fit, not a transcribed table, and `method` says so.
+      form: power_series
+      terms: [[241.2e9, 0], [-6.55e7, 1]]
+      unit: Pa
+      T_range_k: [300.0, 1000.0]
+      relative_sigma: 0.08
+      source: haynes_hastelloy_n_h2052
+      method: linear_fit_between_room_temperature_and_700c_datasheet_endpoints
+    poisson_ratio:
+      form: power_series
+      terms: [[0.31, 0]]
+      unit: dimensionless
+      T_range_k: [300.0, 1200.0]
+      relative_sigma: 0.05
+      source: haynes_hastelloy_n_h2052
+      method: datasheet_value
+    allowable_stress:
+      # NOT an ASME III-5 Class A allowable. Alloy N is not code-qualified for Section III Division 5
+      # elevated-temperature nuclear service; establishing one is an open licensing activity for every
+      # fluoride-salt reactor project. These are ORNL-reported strength values reduced by a blanket
+      # factor for scoping margin checks only. Relabelling them as code allowables would be exactly
+      # the failure mode properties/citations.py exists to prevent.
+      form: power_series
+      terms: [[186.0e6, 0], [-7.8e4, 1]]
+      unit: Pa
+      T_range_k: [800.0, 1050.0]
+      relative_sigma: 0.30
+      source: ornl_tm_5920
+      method: ornl_reported_strength_scaled_for_scoping_NOT_an_asme_iii_5_code_allowable

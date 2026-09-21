@@ -33,13 +33,13 @@ class AnalysisTrace:
         return json.dumps([e.to_dict() for e in self.entries], indent=2)
 
     @classmethod
-    def from_json(cls, data: str) -> "AnalysisTrace":
+    def from_json(cls, data: str) -> AnalysisTrace:
         raw = json.loads(data)
         entries = [AnalysisEntry(**item) for item in raw]
         return cls(entries=entries)
 
     @classmethod
-    def from_dict_list(cls, entries: list[dict[str, Any]]) -> "AnalysisTrace":
+    def from_dict_list(cls, entries: list[dict[str, Any]]) -> AnalysisTrace:
         return cls(entries=[AnalysisEntry(**e) for e in entries])
 
     def to_dataframe(self) -> pd.DataFrame:
@@ -104,8 +104,11 @@ def record_step3_entry(variant_id: str, bundle: Any) -> AnalysisEntry:
         scenario=ts.scenario,
         variant_id=variant_id,
         key_metrics={
-            "keff": round(float(sp.keff), 5),
-            "keff_sigma_pcm": round(float(sp.keff_sigma_pcm), 1),
+            # None when no transport was solved. The trace is a provenance record, so an absent
+            # result has to be recorded as absent rather than backfilled with 1.0.
+            "keff": round(float(sp.keff), 5) if sp.keff is not None else None,
+            "keff_sigma_pcm": round(float(sp.keff_sigma_pcm), 1) if sp.keff_sigma_pcm is not None else None,
+            "transport_solved": bool(sp.transport_solved),
             "beta_eff": round(float(sp.beta_eff), 5),
             "shutdown_margin_pcm": round(float(sp.shutdown_margin_pcm), 1),
             "peak_power_frac": round(float(ts.peak_power_frac), 3),

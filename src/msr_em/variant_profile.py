@@ -178,9 +178,21 @@ def activation_matrix(scope: ScopeV1) -> pd.DataFrame:
 def readiness_items(scope: ScopeV1) -> list[dict[str, str]]:
     dv = scope.design_variant
     items = [
-        {"title": "Geometry synthesis", "detail": f"{_nice(dv.primary_configuration).title()} topology will drive CAD-style layout and interface routing."},
-        {"title": "Controls synthesis", "detail": f"{_nice(dv.power_conversion).title()} heat sink and {_nice(dv.drain_system)} logic will shape permissives, trips, and setpoints."},
-        {"title": "Kinetics activation", "detail": "Precursor transport, depletion, and off-gas models are activated from the selected fuel form and salt family."},
-        {"title": "Thermal pathing", "detail": "Primary, intermediate, and balance-of-plant heat-rejection paths are generated from the active architecture."},
+        {
+            "title": "Geometry synthesis",
+            "detail": f"{_nice(dv.primary_configuration).title()} topology will drive CAD-style layout and interface routing.",
+        },
+        {
+            "title": "Controls synthesis",
+            "detail": f"{_nice(dv.power_conversion).title()} heat sink and {_nice(dv.drain_system)} logic will shape permissives, trips, and setpoints.",
+        },
+        {
+            "title": "Kinetics activation",
+            "detail": "Precursor transport, depletion, and off-gas models are activated from the selected fuel form and salt family.",
+        },
+        {
+            "title": "Thermal pathing",
+            "detail": "Primary, intermediate, and balance-of-plant heat-rejection paths are generated from the active architecture.",
+        },
     ]
     return items

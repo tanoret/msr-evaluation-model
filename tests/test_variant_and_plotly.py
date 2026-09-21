@@ -1,21 +1,20 @@
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import plotly.graph_objects as go
 
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from msr_scope_v1 import ScopeV1, build_default_scope
-from msr_em import build_step3_default_config, build_step4_default_config, build_variant_profile, run_step3_analysis, run_step4_analysis, synthesize_design
+from msr_em import (
+    build_step3_default_config,
+    build_step4_default_config,
+    build_variant_profile,
+    run_step3_analysis,
+    run_step4_analysis,
+    synthesize_design,
+)
 from msr_em.cad_viz import make_blueprint_figure, make_cad_figure, make_controls_sankey, make_instrumentation_heatmap, make_system_network
 from msr_em.step3_plotly import figures_for_bundle as step3_figures_for_bundle
 from msr_em.step4_plotly import figures_for_bundle as step4_figures_for_bundle
 from msr_em.variant_profile import activation_matrix
+from msr_scope_v1 import ScopeV1, build_default_scope
 
 
 def _default_scope() -> ScopeV1:

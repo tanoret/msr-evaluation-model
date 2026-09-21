@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable
 
 
 @dataclass(frozen=True)
@@ -366,7 +366,9 @@ METRIC_CATALOG = {
     "primary_pressure": Option("primary_pressure", "Primary system pressure", group="Safety / thermal"),
     "margin_to_boiling": Option("margin_to_boiling", "Margin to boiling", group="Safety / thermal"),
     "margin_to_freezing": Option("margin_to_freezing", "Margin to freezing / plugging", group="Safety / thermal"),
-    "passive_heat_removal_performance": Option("passive_heat_removal_performance", "Passive heat removal performance", group="Safety / thermal"),
+    "passive_heat_removal_performance": Option(
+        "passive_heat_removal_performance", "Passive heat removal performance", group="Safety / thermal"
+    ),
     "drain_tank_coolability": Option("drain_tank_coolability", "Drain tank coolability", group="Safety / thermal"),
     "drain_tank_subcriticality": Option("drain_tank_subcriticality", "Drain tank subcriticality", group="Safety / thermal"),
     "temperature_feedback": Option("temperature_feedback", "Total temperature coefficient / feedback", group="Neutronic / kinetic"),
@@ -374,17 +376,27 @@ METRIC_CATALOG = {
     "moderator_feedback": Option("moderator_feedback", "Moderator temperature feedback", group="Neutronic / kinetic"),
     "shutdown_margin": Option("shutdown_margin", "Shutdown margin", group="Neutronic / kinetic"),
     "control_worth": Option("control_worth", "Control element worth", group="Neutronic / kinetic"),
-    "reactivity_insertion_tolerance": Option("reactivity_insertion_tolerance", "Reactivity insertion tolerance", group="Neutronic / kinetic"),
-    "beta_eff_or_precursor_metric": Option("beta_eff_or_precursor_metric", "Effective delayed neutron fraction / precursor metric", group="Neutronic / kinetic"),
+    "reactivity_insertion_tolerance": Option(
+        "reactivity_insertion_tolerance", "Reactivity insertion tolerance", group="Neutronic / kinetic"
+    ),
+    "beta_eff_or_precursor_metric": Option(
+        "beta_eff_or_precursor_metric", "Effective delayed neutron fraction / precursor metric", group="Neutronic / kinetic"
+    ),
     "burnup": Option("burnup", "Burnup", group="Fuel cycle / composition"),
     "conversion_ratio": Option("conversion_ratio", "Conversion ratio", group="Fuel cycle / composition"),
     "actinide_destruction": Option("actinide_destruction", "Actinide destruction", group="Fuel cycle / composition"),
     "inventory_evolution": Option("inventory_evolution", "Inventory evolution by region", group="Fuel cycle / composition"),
     "online_feed_bleed_demand": Option("online_feed_bleed_demand", "Online feed / bleed demand", group="Fuel cycle / composition"),
     "offgas_holdup": Option("offgas_holdup", "Off-gas holdup time", group="Source term / radionuclides"),
-    "source_term_release_fraction": Option("source_term_release_fraction", "Source-term release fraction", group="Source term / radionuclides"),
-    "noble_gas_inventory": Option("noble_gas_inventory", "Noble gas / volatile radionuclide inventories", group="Source term / radionuclides"),
-    "key_isotope_distribution": Option("key_isotope_distribution", "Key isotope distribution by region", group="Source term / radionuclides"),
+    "source_term_release_fraction": Option(
+        "source_term_release_fraction", "Source-term release fraction", group="Source term / radionuclides"
+    ),
+    "noble_gas_inventory": Option(
+        "noble_gas_inventory", "Noble gas / volatile radionuclide inventories", group="Source term / radionuclides"
+    ),
+    "key_isotope_distribution": Option(
+        "key_isotope_distribution", "Key isotope distribution by region", group="Source term / radionuclides"
+    ),
     "tritium_generation": Option("tritium_generation", "Tritium production rate", group="Tritium"),
     "tritium_inventory": Option("tritium_inventory", "Tritium inventory by region", group="Tritium"),
     "permeation_flux": Option("permeation_flux", "Permeation flux", group="Tritium"),
@@ -407,12 +419,18 @@ PHENOMENON_CATALOG = {
     "thermal_stratification": Option("thermal_stratification", "Thermal stratification", group="Heat removal"),
     "freeze_plug_melting": Option("freeze_plug_melting", "Freeze-plug melting dynamics", group="Salt-specific behavior"),
     "drain_down": Option("drain_down", "Drain-down transient behavior", group="Salt-specific behavior"),
-    "salt_freezing_and_plugging": Option("salt_freezing_and_plugging", "Salt freezing / plugging / restart", group="Salt-specific behavior"),
+    "salt_freezing_and_plugging": Option(
+        "salt_freezing_and_plugging", "Salt freezing / plugging / restart", group="Salt-specific behavior"
+    ),
     "salt_water_interaction": Option("salt_water_interaction", "Salt-water / steam interaction", group="Chemical interactions"),
     "air_moisture_ingress": Option("air_moisture_ingress", "Air / moisture ingress", group="Chemical interactions"),
-    "fission_product_chemistry": Option("fission_product_chemistry", "Fission-product chemistry / volatilization / plate-out", group="Radionuclides"),
+    "fission_product_chemistry": Option(
+        "fission_product_chemistry", "Fission-product chemistry / volatilization / plate-out", group="Radionuclides"
+    ),
     "corrosion_and_redox": Option("corrosion_and_redox", "Corrosion, redox control, and mass transfer", group="Materials"),
-    "spill_spread_solidification": Option("spill_spread_solidification", "Salt spill / spread / solidification behavior", group="Containment"),
+    "spill_spread_solidification": Option(
+        "spill_spread_solidification", "Salt spill / spread / solidification behavior", group="Containment"
+    ),
     "functional_containment": Option("functional_containment", "Functional containment performance", group="Containment"),
     "long_term_drain_tank_cooling": Option("long_term_drain_tank_cooling", "Long-term cooling of drained salt", group="Containment"),
 }

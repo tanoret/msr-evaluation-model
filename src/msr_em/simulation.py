@@ -7,17 +7,11 @@ from typing import Any
 import pandas as pd
 
 from .models import PlantDesignPackage, SimulationCaseConfig, SimulationSummary
+from .scenarios import REGISTRY
 
-
-SCENARIO_DESCRIPTIONS: dict[str, str] = {
-    "load_follow_step": "Step change in demanded plant power with automatic control response.",
-    "primary_pump_coastdown": "Primary circulation degrades after the event time and the protection logic must respond.",
-    "loss_of_heat_sink": "Secondary heat removal / ultimate sink performance collapses and protective actions are evaluated.",
-    "reactivity_insertion": "A positive reactivity insertion challenges the supervisory and protective control layers.",
-    "manual_trip": "Operator-initiated trip demonstrating safe-state alignment and drain logic where applicable.",
-    "drain_down_demo": "Forced shutdown with protective drain-path opening and drained-state cooling behavior.",
-    "offgas_failure": "Off-gas train fault causes isolation / shutdown behavior while thermal systems continue to respond.",
-}
+#: Read-only projection of :data:`msr_em.scenarios.REGISTRY`. The registry is the source of
+#: truth; do not add entries here.
+SCENARIO_DESCRIPTIONS: dict[str, str] = REGISTRY.legacy_descriptions("supervisory")
 
 
 @dataclass(slots=True)
@@ -45,11 +39,11 @@ class _ScenarioState:
 
 
 def scenario_labels() -> list[str]:
-    return list(SCENARIO_DESCRIPTIONS.keys())
+    return REGISTRY.ids_for_engine("supervisory")
 
 
 def scenario_description(scenario: str) -> str:
-    return SCENARIO_DESCRIPTIONS.get(scenario, "")
+    return REGISTRY.description(scenario)
 
 
 def _has_drain_capability(package: PlantDesignPackage) -> bool:
@@ -319,7 +313,11 @@ def _evaluate_protection(
 
     if state.trip_latched and has_drain:
         should_force_drain = config.scenario in {"drain_down_demo", "manual_trip"} or thermal_trip or flow_trip or heat_sink_trip
-        if state.trip_start_time_s is not None and state.time_s >= (state.trip_start_time_s + defaults.passive_trip_delay_s) and should_force_drain:
+        if (
+            state.trip_start_time_s is not None
+            and state.time_s >= (state.trip_start_time_s + defaults.passive_trip_delay_s)
+            and should_force_drain
+        ):
             if not state.drain_open:
                 state.drain_open = True
                 _mark_once(state, event_log, "drain_open", state.time_s, "Protective drain path opened")

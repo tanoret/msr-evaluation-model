@@ -3,8 +3,9 @@ from __future__ import annotations
 import csv
 import io
 import json
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import yaml
@@ -80,8 +81,7 @@ def package_to_markdown(scope: ScopeV1, package: PlantDesignPackage) -> str:
     for component in package.components:
         basis = component.basis.status
         lines.append(
-            f"- **{component.tag} — {component.name}** ({component.kind}, {component.zone}) — {component.description} "
-            f"_Basis: {basis}_"
+            f"- **{component.tag} — {component.name}** ({component.kind}, {component.zone}) — {component.description} _Basis: {basis}_"
         )
     lines.append("")
     lines.append("### Control narrative")
@@ -136,7 +136,9 @@ def build_export_bundle(scope: ScopeV1, package: PlantDesignPackage) -> bytes:
             "tables/design_assumptions.csv",
             table_to_csv({"assumption": text, "index": idx + 1} for idx, text in enumerate(package.design_assumptions)),
         )
-        zf.writestr("tables/simulation_defaults.json", json.dumps(package.simulation_defaults.model_dump(mode="json"), indent=2, ensure_ascii=False))
+        zf.writestr(
+            "tables/simulation_defaults.json", json.dumps(package.simulation_defaults.model_dump(mode="json"), indent=2, ensure_ascii=False)
+        )
     return buffer.getvalue()
 
 

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Any
-
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -206,9 +204,16 @@ def plot_branch_library(frame: pd.DataFrame) -> plt.Figure | None:
 
 def plot_uncertainty_summary(bundle: Step3ExecutionBundle) -> plt.Figure:
     fig, ax = _new_figure()
-    x = ["k-eff", "beta-eff", "prompt lifetime"]
-    y = [bundle.state_point.keff, bundle.state_point.beta_eff, bundle.state_point.prompt_lifetime_s]
-    err = [bundle.state_point.keff_sigma_pcm * 1.0e-5, bundle.state_point.beta_eff * 0.03, bundle.state_point.prompt_lifetime_s * 0.05]
+    sp = bundle.state_point
+    x = ["beta-eff", "prompt lifetime"]
+    y = [sp.beta_eff, sp.prompt_lifetime_s]
+    err = [sp.beta_eff * 0.03, sp.prompt_lifetime_s * 0.05]
+    # k-eff is omitted rather than zero-filled when no transport solve produced it; an error bar on
+    # an absent value would be a confidence interval around nothing.
+    if sp.keff is not None:
+        x.insert(0, "k-eff")
+        y.insert(0, sp.keff)
+        err.insert(0, (sp.keff_sigma_pcm or 0.0) * 1.0e-5)
     ax.bar(x, y, yerr=err, capsize=4)
     ax.set_title("State-point uncertainty summary")
     ax.set_ylabel("Value")

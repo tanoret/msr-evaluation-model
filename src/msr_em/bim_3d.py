@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from msr_scope_v1 import ScopeV1
 
-from .models import PlantDesignPackage
 from .cad_viz import _component_positions
+from .models import PlantDesignPackage
 
 
 def render_bim_html(package: PlantDesignPackage, scope: ScopeV1) -> str:
@@ -27,7 +27,6 @@ def render_bim_html(package: PlantDesignPackage, scope: ScopeV1) -> str:
         "moderator_reflector": "#3b82f6",
         "reactivity_control": "#60a5fa",
         "reactor_auxiliary": "#1e40af",
-
         # Primary heat transport
         "primary_heat_transport": "#f97316",
         "primary_circulation": "#f97316",
@@ -35,42 +34,35 @@ def render_bim_html(package: PlantDesignPackage, scope: ScopeV1) -> str:
         "primary_heating": "#ea580c",
         "primary_pressure_control": "#c2410c",
         "primary_piping_valves": "#9a3412",
-
         # Secondary/intermediate systems
         "secondary_or_intermediate": "#0f766e",
         "secondary_circulation": "#0f766e",
         "intermediate_hx": "#14b8a6",
         "secondary_heating_pressure": "#0d9488",
-
         # Shutdown and drain
         "shutdown_drain": "#7c3aed",
         "freeze_plug_system": "#8b5cf6",
         "drain_tanks": "#a78bfa",
         "drain_transfer": "#6d28d9",
-
         # Off-gas and cover gas
         "offgas_covergas": "#64748b",
         "cover_gas_supply": "#475569",
         "offgas_collection": "#64748b",
         "offgas_treatment": "#94a3b8",
         "offgas_disposal": "#cbd5e1",
-
         # Chemistry and sampling
         "chemistry_redox": "#b45309",
         "salt_sampling": "#d97706",
         "redox_control": "#f59e0b",
         "corrosion_monitoring": "#fbbf24",
-
         # Fuel handling
         "fuel_handling_feed": "#0891b2",
         "fuel_storage": "#06b6d4",
         "fuel_addition": "#22d3ee",
         "fuel_processing": "#0e7490",
         "waste_salt": "#155e75",
-
         # Power conversion
         "power_conversion": "#111827",
-
         # Containment and auxiliary
         "containment_auxiliary": "#16a34a",
         "containment_structure": "#22c55e",
@@ -78,7 +70,6 @@ def render_bim_html(package: PlantDesignPackage, scope: ScopeV1) -> str:
         "auxiliary_heat_removal": "#15803d",
         "shield_cooling": "#166534",
         "cell_hvac": "#86efac",
-
         # Instrumentation and control
         "instrumentation_controls": "#db2777",
         "nuclear_instrumentation": "#ec4899",
@@ -86,14 +77,12 @@ def render_bim_html(package: PlantDesignPackage, scope: ScopeV1) -> str:
         "control_system": "#be185d",
         "protection_system": "#9f1239",
         "radiation_monitoring": "#f9a8d4",
-
         # Electrical power
         "electrical_power": "#475569",
         "normal_power": "#64748b",
         "emergency_power": "#94a3b8",
         "ups_system": "#334155",
         "grounding_lightning": "#1e293b",
-
         # Balance of plant
         "service_water": "#0ea5e9",
         "instrument_air": "#38bdf8",
@@ -268,7 +257,7 @@ def render_bim_html(package: PlantDesignPackage, scope: ScopeV1) -> str:
     if skipped_interfaces[:5]:  # Show first 5 skipped
         debug_info += f"// First skipped reasons: {'; '.join(skipped_interfaces[:5])}\n"
 
-    html = f'''
+    html = f"""
 <!DOCTYPE html>
 <html>
 <head>
@@ -1529,6 +1518,6 @@ def render_bim_html(package: PlantDesignPackage, scope: ScopeV1) -> str:
     </script>
 </body>
 </html>
-'''
+"""
 
     return html

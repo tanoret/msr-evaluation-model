@@ -19,12 +19,12 @@ from .step3_models import Step3ExecutionBundle
 def bundle_to_dict(bundle: Step3ExecutionBundle) -> dict[str, Any]:
     payload = bundle.to_metadata_dict()
     payload["tables"] = {
-        "branch_states_rows": int(len(bundle.branch_states)),
-        "depletion_history_rows": int(len(bundle.depletion_history)),
-        "transient_history_rows": int(len(bundle.transient_history)),
-        "precursor_history_rows": int(len(bundle.precursor_history)),
-        "chemistry_history_rows": int(len(bundle.chemistry_history)),
-        "event_log_rows": int(len(bundle.event_log)),
+        "branch_states_rows": len(bundle.branch_states),
+        "depletion_history_rows": len(bundle.depletion_history),
+        "transient_history_rows": len(bundle.transient_history),
+        "precursor_history_rows": len(bundle.precursor_history),
+        "chemistry_history_rows": len(bundle.chemistry_history),
+        "event_log_rows": len(bundle.event_log),
     }
     payload["flux_shapes"] = {
         "radial_flux_map": list(np.asarray(bundle.radial_flux_map).shape),

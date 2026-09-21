@@ -8,7 +8,6 @@ import yaml
 
 from .models import ScopeV1
 
-
 SUPPORTED_EXTENSIONS = {".json", ".yaml", ".yml"}
 
 

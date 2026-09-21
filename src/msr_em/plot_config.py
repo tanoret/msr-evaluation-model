@@ -102,7 +102,9 @@ def get_professional_layout(
             "xanchor": "left",
             "y": 0.98,
             "yanchor": "top",
-        } if title else None,
+        }
+        if title
+        else None,
         "xaxis": {
             "title": {
                 "text": xaxis_title,
@@ -146,7 +148,9 @@ def get_professional_layout(
             "borderwidth": 1.5,
             "font": {"size": 12, "color": "#334155"},
             "itemsizing": "constant",
-        } if show_legend else {"visible": False},
+        }
+        if show_legend
+        else {"visible": False},
         "margin": {"l": 70, "r": 40, "t": 90, "b": 70},
         "hovermode": "x unified",
         "hoverlabel": {

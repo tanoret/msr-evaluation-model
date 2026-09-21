@@ -3,8 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
-
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 BasisStatus = Literal[
     "source_based",
@@ -149,6 +148,16 @@ class SimulationDefaults(StrictBaseModel):
 
 
 class PlantDesignPackage(StrictBaseModel):
+    """A synthesized plant design.
+
+    The component/interface pair is a graph and is validated as one: every
+    :class:`InterfaceSpec` endpoint must resolve to a :class:`ComponentSpec`, tags must be unique in
+    both collections, and an interface may not start and end on the same component. Without this,
+    ``synthesis.py`` could emit — and did emit until P6 — an interface naming a component tag that
+    was never generated, which silently broke every tag-keyed consumer downstream (3D interface
+    rendering, P&ID line routing, HAZOP node seeding).
+    """
+
     schema_version: str = "plant_design_v1"
     generated_at_utc: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
     variant_id: str
@@ -169,23 +178,65 @@ class PlantDesignPackage(StrictBaseModel):
     pid_svg: str
     simulation_defaults: SimulationDefaults
 
+    @model_validator(mode="after")
+    def validate_topology_integrity(self) -> PlantDesignPackage:
+        """Reject a component/interface graph that no consumer could traverse."""
+        problems: list[str] = []
+
+        component_tags = [component.tag for component in self.components]
+        duplicate_components = sorted({tag for tag in component_tags if component_tags.count(tag) > 1})
+        if duplicate_components:
+            problems.append(f"duplicate component tags make every tag-keyed lookup ambiguous: {duplicate_components}")
+
+        interface_tags = [interface.tag for interface in self.interfaces]
+        duplicate_interfaces = sorted({tag for tag in interface_tags if interface_tags.count(tag) > 1})
+        if duplicate_interfaces:
+            problems.append(f"duplicate interface tags: {duplicate_interfaces}")
+
+        known = set(component_tags)
+        for interface in self.interfaces:
+            if interface.source_tag == interface.target_tag:
+                problems.append(f"interface {interface.tag!r} is a self-loop: source_tag and target_tag are both {interface.source_tag!r}")
+                continue
+            for role, tag in (("source_tag", interface.source_tag), ("target_tag", interface.target_tag)):
+                if tag not in known:
+                    problems.append(f"interface {interface.tag!r} {role}={tag!r} does not resolve to any component tag")
+
+        if problems:
+            joined = "; ".join(problems)
+            raise ValueError(f"plant design package referential integrity failed ({len(problems)} problem(s)): {joined}")
+        return self
+
 
 class SimulationCaseConfig(StrictBaseModel):
-    scenario: Literal[
-        "load_follow_step",
-        "primary_pump_coastdown",
-        "loss_of_heat_sink",
-        "reactivity_insertion",
-        "manual_trip",
-        "drain_down_demo",
-        "offgas_failure",
-    ] = "load_follow_step"
+    """Configuration for one Step 2 supervisory-control simulation case.
+
+    ``scenario`` used to be a hardcoded ``Literal`` of the seven ids in ``simulation.py``. It is now
+    validated against :func:`msr_em.scenarios.ScenarioRegistry.ids`, which is the single canonical
+    library and a strict superset of those seven, so every value the ``Literal`` accepted is still
+    accepted. The registry import is lazy to keep ``models`` free of a package-level dependency on
+    ``scenarios`` (``scenarios.registry`` is deliberately independent of ``models``, but the lazy
+    import makes the direction impossible to get wrong later).
+    """
+
+    scenario: str = "load_follow_step"
     duration_s: int = 3600
     dt_s: float = 2.0
     demand_final_frac: float = 0.8
     reactivity_step_pcm: float = 600.0
     manual_trip_time_s: float = 300.0
     event_time_s: float = 300.0
+
+    @field_validator("scenario")
+    @classmethod
+    def validate_scenario_is_registered(cls, value: str) -> str:
+        from .scenarios import REGISTRY
+
+        known = REGISTRY.ids()
+        if value not in known:
+            near = [candidate for candidate in known if candidate.startswith(value[:4])] or list(known[:8])
+            raise ValueError(f"unknown scenario id {value!r}; did you mean one of {near}?")
+        return value
 
 
 class SimulationSummary(StrictBaseModel):

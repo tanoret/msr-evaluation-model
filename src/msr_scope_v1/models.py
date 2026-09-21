@@ -5,7 +5,6 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .catalogs import (
-    ACCEPTANCE_BOOLEAN_FIELDS,
     ACCEPTANCE_PROFILES,
     ACCEPTANCE_TYPES,
     ANALYSIS_BASES,
@@ -38,15 +37,14 @@ from .catalogs import (
     OPERATOR_ACTION_OPTIONS,
     OUTPUT_DETAILS,
     OUTPUT_PACKAGES,
+    PIRT_PROFILES,
     POWER_CLASSES,
     POWER_CONVERSION_OPTIONS,
     POWER_RANGE_MODES,
     PRIMARY_CONFIGURATIONS,
     PROTECTION_REPRESENTATION_OPTIONS,
-    PIRT_PROFILES,
     SALT_FAMILIES,
     SALT_SYSTEMS,
-    SINGLE_SELECT_OPTION_MAPS,
     SPATIAL_FIDELITY_OPTIONS,
     TEMPORAL_FIDELITY_OPTIONS,
     TIME_HORIZONS,
@@ -364,7 +362,7 @@ class FiguresOfMeritConfig(StrictBaseModel):
         return mapping
 
     @model_validator(mode="after")
-    def fill_metric_defaults(self) -> "FiguresOfMeritConfig":
+    def fill_metric_defaults(self) -> FiguresOfMeritConfig:
         selected = set(self.selected_metrics)
         self.metric_role = {key: value for key, value in self.metric_role.items() if key in selected}
         self.metric_priority = {key: value for key, value in self.metric_priority.items() if key in selected}
@@ -550,7 +548,7 @@ class ScopeV1(StrictBaseModel):
         return value
 
     @model_validator(mode="after")
-    def normalize_acceptance_flags(self) -> "ScopeV1":
+    def normalize_acceptance_flags(self) -> ScopeV1:
         if self.design_variant.drain_system != "none_applicable":
             self.acceptance_criteria.require_subcriticality_in_drained_state = True
         if "bdbe" in self.safety_basis.event_categories:
@@ -565,16 +563,16 @@ class ScopeV1(StrictBaseModel):
 
 
 __all__ = [
-    "ScopeV1",
-    "IntentConfig",
-    "DesignVariantConfig",
-    "PlantBasisConfig",
-    "ModelBoundaryConfig",
-    "OperatingBasisConfig",
-    "FiguresOfMeritConfig",
-    "SafetyBasisConfig",
     "AcceptanceCriteriaConfig",
     "ControlsAndActionsConfig",
+    "DesignVariantConfig",
     "EvidenceBasisConfig",
+    "FiguresOfMeritConfig",
+    "IntentConfig",
+    "ModelBoundaryConfig",
+    "OperatingBasisConfig",
     "OutputsGovernanceConfig",
+    "PlantBasisConfig",
+    "SafetyBasisConfig",
+    "ScopeV1",
 ]
