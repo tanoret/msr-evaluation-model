@@ -15,7 +15,7 @@ from functools import lru_cache
 from typing import Any
 
 from msr_em.report.content import tables
-from msr_em.report.document import Chapter, Equation, Figure, Heading, Paragraph, Table, WhereList, bullets
+from msr_em.report.document import Chapter, Equation, Figure, Heading, Paragraph, Table, WhereList
 from msr_em.report.ooxml import Cell
 
 __all__ = ["chapter"]
@@ -116,6 +116,9 @@ def chapter() -> Chapter:
     _section_properties(out)
     _section_worked_example(out)
     _section_limits(out)
+    from msr_em.report.content.advanced_methods import hydraulic_derivation
+
+    hydraulic_derivation(out)
     return out
 
 
@@ -137,39 +140,28 @@ def _section_system(out: Chapter) -> None:
             "correlations it calls, and the range over which the result can be believed."
         ),
         Paragraph(
-            "The model is implemented in `msr_em.step4_engine`. Its data types are defined in "
-            "`msr_em.step4_models` and its plots in `msr_em.step4_plotly`. The user interface is the "
-            "`pages/3_Thermal_Hydraulics.py` page of the application. Throughout this chapter the phrase "
-            "step 4 refers to that module, because the platform numbers its analysis stages and the "
-            "thermal hydraulic stage is the fourth."
+            "The thermal-hydraulic formulation combines lumped energy storage, flow-dependent heat transfer, distributed friction, local losses, and buoyancy-driven circulation. The same material states supply the storage and transport properties. The following sections distinguish synthesized design quantities from evolving transient states."
         ),
         Paragraph(
             "Two calculations have to be distinguished before the equations are written. The first is the "
             "steady-state operating point. It answers what flow rate, temperature rise, film coefficient, "
             "pressure drop, and heat exchanger area a given thermal power and a given salt require. It is "
-            "an algebraic problem. It is solved once, at synthesis time, by `synthesize_step4_basis`, and "
-            "its result is a `Step4DesignBasis` object. Everything in sections 8.3 through 8.8 is part of "
+            "an algebraic problem. It is solved once, at synthesis time, by thermal-basis calculation, and "
+            "its result is a thermal-hydraulic basis object. Everything in sections 8.3 through 8.8 is part of "
             "that calculation."
         ),
         Paragraph(
             "The second calculation is the transient. It answers how the same plant responds when the "
             "demand changes, a pump coasts down, the heat sink degrades, or a line freezes. It is an "
             "initial value problem over a network of thermal nodes, and it is solved by "
-            "`run_step4_analysis`. The transient uses the same closure correlations as the operating "
+            "thermal-hydraulic analysis. The transient uses the same closure correlations as the operating "
             "point, re-evaluated at each step from the current temperatures and flows. Chapter 9 takes the "
             "transient, the scenario library, and the phase change and mechanical screening models. This "
             "chapter states the transient's structure only where the steady-state model cannot be "
             "understood without it."
         ),
         Paragraph(
-            "What is prescribed and what is solved matters more here than in most reduced-order models, "
-            "because the loop geometry is not an input. The scope declares a thermal power, a salt family, "
-            "a salt system, a neutron spectrum, a primary configuration, and whether an intermediate loop "
-            "is present. Chapter 5 describes that schema. From those declarations `msr_em.synthesis` "
-            "computes a nominal primary flow rate and a set of nominal temperatures, and "
-            "`synthesize_step4_basis` computes a loop length, an elevation change, a flow area, and a "
-            "hydraulic diameter from power-law sizing fits. The fits are uncited. They are engineering "
-            "sizing relations and the module docstrings say so."
+            "The design basis specifies thermal power, salt selection, spectrum, primary configuration, and power conversion. Engineering balances determine the nominal flow and equivalent loop geometry. The nominal primary temperature rise is 50 K for the thermal-spectrum parameterization and 75 K for the fast-spectrum parameterization. Heat capacity is evaluated at the nominal fuel temperature. These choices establish the reference hydraulic and thermal state."
         ),
         Paragraph(
             "The consequence is that the hydraulic answer this chapter reports is conditional on a "
@@ -183,20 +175,20 @@ def _section_system(out: Chapter) -> None:
             "scope: a 400 MW thermal graphite-moderated circulating fuel concept on a lithium fluoride and "
             "beryllium fluoride carrier salt (FLiBe), with an intermediate loop and a Brayton power "
             "conversion system. Every value in the table is read from the live "
-            "`HydraulicLoopSpec` objects rather than typed."
+            "hydraulic loop specification objects rather than typed."
         ),
         _loops_table(),
         Paragraph(
             "Three loops are represented. The primary loop carries the fuel salt. The intermediate loop "
-            "exists only when the scope declares `intermediate_loop` as present, and it isolates the fuel "
+            "exists only when the scope declares intermediate loop as present, and it isolates the fuel "
             "salt from the power conversion system. The balance of plant loop carries heat to the ultimate "
-            "sink. Each is a `HydraulicLoopSpec`, and each is a single equivalent pipe with one length, one "
+            "sink. Each is a hydraulic loop specification, and each is a single equivalent pipe with one length, one "
             "hydraulic diameter, one flow area, and one elevation change. There is no branch, no header, "
             "and no parallel path."
         ),
         Figure(
             caption=(
-                "Thermal node network solved by `run_step4_analysis`. Six capacitive nodes are coupled by "
+                "Thermal node network solved by thermal-hydraulic analysis. Six capacitive nodes are coupled by "
                 "conductances and by two boundary temperatures. The primary, intermediate, and balance of "
                 "plant loops each contribute one salt node, and the graphite, vessel, and drain tank "
                 "contribute one solid node each."
@@ -210,8 +202,8 @@ def _section_system(out: Chapter) -> None:
         Paragraph(
             "The node network in Figure {fig:ch08_node_network} is what the transient integrates. The "
             "steady-state operating point uses the same conductances but evaluates them once. The node "
-            "ordering is fixed in the module constant `_THERMAL_NODES` and the index map is "
-            "`_NODE_INDEX`. The ordering is named rather than positional, because the conductance and "
+            "ordering is fixed in the module constant thermal nodes and the index map is "
+            "node ordering. The ordering is named rather than positional, because the conductance and "
             "source lists index into it and a silent reordering would move heat between the wrong "
             "components while still conserving it."
         ),
@@ -239,10 +231,10 @@ def _loops_table() -> Table:
         rows.append([Cell(title)] + [Cell(_num(getattr(loop, attribute)), align="center") for loop in loops])
     return Table(
         caption=(
-            "Loop specifications generated by `synthesize_step4_basis` for the default 400 MW thermal "
+            "Loop specifications generated by thermal-basis calculation for the default 400 MW thermal "
             "FLiBe scope. Length, elevation change, flow area, and hydraulic diameter are outputs of "
             "power-law sizing fits and of a design velocity, not design inputs. The stored pressure drop "
-            "in the last row is the `nominal_pressure_drop_bar` field, which is written by the "
+            "in the last row is the nominal pressure drop bar field, which is written by the "
             "synthesizer and is not the value the solver uses. Section 8.5 explains the difference."
         ),
         header=[Cell("Quantity")] + [Cell(loop.label, align="center") for loop in loops],
@@ -311,7 +303,7 @@ def _section_governing(out: Chapter) -> None:
                 (r"p", "static pressure in Pa"),
                 (r"f", "Darcy friction factor, dimensionless"),
                 (r"D_h", "hydraulic diameter in m"),
-                (r"g", "acceleration of gravity, taken as 9.81 m/s2 in the module constant `G_M_S2`"),
+                (r"g", "acceleration of gravity, taken as 9.81 m/s2 in the module constant gravitational acceleration"),
                 (r"\theta", "local inclination of the duct axis to the horizontal"),
             ],
         ),
@@ -354,7 +346,7 @@ def _section_governing(out: Chapter) -> None:
         Paragraph(
             "The code integrates Equation ({eq:ch08_energy_pde}) over each loop and each solid body and "
             "keeps only the volume-averaged temperature. That reduction gives the nodal balance of "
-            "Equation ({eq:ch08_node}), which is the equation `run_step4_analysis` actually advances."
+            "Equation ({eq:ch08_node}), which is the equation thermal-hydraulic analysis actually advances."
         ),
         Equation(
             r"C_i \frac{dT_i}{dt} = \sum_{j \neq i} UA_{ij}\left(T_j - T_i\right) "
@@ -370,26 +362,21 @@ def _section_governing(out: Chapter) -> None:
             ],
         ),
         Paragraph(
-            "Here the index $i$ runs over the six nodes of `_THERMAL_NODES`, which are the core salt, the "
+            "Here the index $i$ runs over the six nodes of thermal nodes, which are the core salt, the "
             "graphite, the vessel, the intermediate loop, the balance of plant loop, and the drain tank. "
-            "The node capacities are fields of `Step4DesignBasis`. For the default scope the core salt "
+            "The node capacities are fields of thermal-hydraulic basis. For the default scope the core salt "
             "capacity is 596.1 MJ/K, computed as the primary inventory of $2.50 \\times 10^{5}$ kg times "
             "the salt specific heat. The graphite capacity is 85.4 MJ/K, the vessel capacity is "
             "19.0 MJ/K, the intermediate loop capacity is 302.8 MJ/K, and the balance of plant capacity "
             "is 473.8 MJ/K."
         ),
         Paragraph(
-            "The lumped form carries one assumption that is easy to miss. A node has a single temperature, "
-            "so the resistance between a wetted surface and the node mean is the resistance over half the "
-            "wall thickness and not the full thickness. The helper `_solid_surface` uses "
-            "`0.5 * node.thickness_m` for exactly that reason. The lumped capacitance assumption it rests "
-            "on is a statement that the Biot number of each solid node is small. The code does not check "
-            "the Biot number, and its own docstring records the absence of that check as an open item."
+            "Each thermal node has a single volume-mean temperature. The solid conduction path extends from the wetted surface to that mean and is represented by half the wall thickness. This is a lumped-capacitance approximation. The associated resistance is calculated from the declared thickness and conductivity."
         ),
         Heading(3, "Time integration"),
         Paragraph(
             "Equation ({eq:ch08_node}) is advanced by one backward Euler step per time step in "
-            "`_implicit_thermal_step`, which assembles and solves Equation ({eq:ch08_backward_euler})."
+            "implicit thermal stage, which assembles and solves Equation ({eq:ch08_backward_euler})."
         ),
         Equation(
             r"\left(\frac{\mathbf{C}}{\Delta t} + \mathbf{K}\right)\mathbf{T}^{n+1} "
@@ -401,7 +388,7 @@ def _section_governing(out: Chapter) -> None:
                 (r"\mathbf{T}^{n}", "vector of node temperatures at the start of the step in K"),
                 (r"\mathbf{Q}", "vector of node heat sources in MW"),
                 (r"\mathbf{K}_b \mathbf{T}_b", "boundary conductance times boundary temperature, in MW"),
-                (r"\Delta t", "time step in s, the `dt_s` field, 1.0 s by default"),
+                (r"\Delta t", "time step in s, the time step (s) field, 1.0 s by default"),
             ],
         ),
         Paragraph(
@@ -479,13 +466,19 @@ def _section_energy_balance(out: Chapter) -> None:
         Equation(
             r"\dot m = \frac{P_{\mathrm{th}}}{c_p\, \Delta T_{\mathrm{core}}}",
             label="ch08_flow_sizing",
+            where=[
+                (r"\dot m", "required primary mass flow rate in kg/s"),
+                (r"P_{\mathrm{th}}", "thermal power in W"),
+                (r"c_p", "salt specific heat capacity in J/(kg K)"),
+                (r"\Delta T_{\mathrm{core}}", "prescribed core temperature rise in K"),
+            ],
         ),
         Paragraph(
-            "The implementation is `msr_em.synthesis._nominal_primary_flow`. The prescribed temperature "
-            "rise comes from `_primary_delta_t_c`, which returns 50 K for a thermal spectrum and 75 K for "
+            "The implementation is nominal primary flow. The prescribed temperature "
+            "rise comes from primary delta t c, which returns 50 K for a thermal spectrum and 75 K for "
             "a fast spectrum. The larger value for a fast spectrum reflects the absence of a graphite "
             "moderator and the higher outlet temperatures such concepts target. The specific heat comes "
-            "from `_cp_kj_per_kg_k`, which evaluates the property library at the nominal fuel temperature. "
+            "from cp kj per kg k, which evaluates the property library at the nominal fuel temperature. "
             "Chapter 4 describes that library."
         ),
         Paragraph(
@@ -493,12 +486,12 @@ def _section_energy_balance(out: Chapter) -> None:
             f"{_num(basis.nominal_power_mwth)} MW. The salt specific heat at the nominal fuel temperature "
             f"of 873 K is {_num(props.cp_j_kg_k)} J/(kg K). The prescribed temperature rise is 50 K. The "
             f"resulting flow is {_num(flow)} kg/s, and this is the value held in the "
-            f"`nominal_primary_flow_kg_s` field of `SimulationDefaults`. Substituted back into "
+            f"nominal primary flow kg s field of reference operating conditions. Substituted back into "
             f"Equation ({{eq:ch08_core_balance}}), that flow reproduces a core temperature rise of "
             f"{delta_t:.1f} K, which confirms the inversion is consistent."
         ),
         Paragraph(
-            "The secondary flow is sized the same way, from `_nominal_secondary_flow`. Its prescribed "
+            "The secondary flow is sized the same way, from nominal secondary flow. Its prescribed "
             "temperature rise is 75 K for a Brayton cycle, 60 K for a Rankine cycle, and 90 K for process "
             "heat, and its specific heat is taken as 0.95 times the primary value. The factor of 0.95 is a "
             "typed constant with no citation. It stands in for the coolant salt being a different salt "
@@ -521,9 +514,11 @@ def _section_energy_balance(out: Chapter) -> None:
             "instantaneous duty by Equation ({eq:ch08_leg_temps})."
         ),
         Equation(
-            r"T_{\mathrm{hot}} = T_{\mathrm{core}} + \frac{\Delta T}{2}, \quad "
-            r"T_{\mathrm{cold}} = T_{\mathrm{core}} - \frac{\Delta T}{2}, \quad "
-            r"\Delta T = \frac{q}{\dot m\, c_p}",
+            r"""\begin{aligned}
+T_{\mathrm{hot}} &= T_{\mathrm{core}} + \frac{\Delta T}{2} \\
+T_{\mathrm{cold}} &= T_{\mathrm{core}} - \frac{\Delta T}{2} \\
+\Delta T &= \frac{q}{\dot m\, c_p}
+\end{aligned}""",
             label="ch08_leg_temps",
             where=[
                 (r"T_{\mathrm{core}}", "lumped mean temperature of the core salt node in K"),
@@ -564,12 +559,7 @@ def _section_energy_balance(out: Chapter) -> None:
             "system."
         ),
         Paragraph(
-            "Decay heat is added to the core source term whenever the power fraction falls below one. The "
-            "implementation is `_decay_heat_fraction`, a seven-group exponential sum fitted to anchor "
-            "points from the light water reactor decay heat standard [@Ans14]. The fit has no constant "
-            "floor, and `tests/test_step4_analysis.py::test_decay_heat_decays` holds it below 0.6 percent "
-            "of rated power at one day. Chapter 9 uses it in anger. It is stated here because it is a "
-            "source term in Equation ({eq:ch08_node}) and therefore part of the balance."
+            "The core source includes a seven-group exponential decay-heat approximation when the fission-power fraction falls below unity. The coefficients are fitted to anchor values associated with the stated decay-heat reference [@Ans14]. The sum has no constant floor and falls below 0.6 percent of rated power at one day in the checked decay curve. Its use in a transient is described in Chapter 9."
         ),
     )
 
@@ -629,10 +619,7 @@ def _convection_table() -> Table:
         )
     return Table(
         caption=(
-            "Convective state of each loop at its nominal mass flow rate and its own design temperature "
-            "rise, generated from `msr_em.step4_engine._regime`. The forced Nusselt number is Gnielinski, "
-            "the natural one is Churchill and Chu, and the mixed one is the cube-root combination of the "
-            "two. The film coefficient is in W/(m2 K)."
+            "Convective state of each loop at nominal mass flow and the stated design temperature rise. Forced convection uses Gnielinski, natural convection uses Churchill and Chu, and mixed convection uses the cubic combination. Film coefficients are reported in W/(m2 K)."
         ),
         header=[
             Cell("Loop"),
@@ -690,12 +677,7 @@ def _resistance_table() -> Table:
         )
     return Table(
         caption=(
-            "Series resistance network for each heat transfer path of the default case. Resistances are in "
-            "m2 K/W, the area is in m2, the overall coefficient is in W/(m2 K), and the conductance is in "
-            "MW/K. A path with no cold-side entry transfers into a lumped solid whose temperature is the "
-            "node mean, so its only wall term is the half thickness. Every row satisfies UA equal to U "
-            "times A by construction, which is what "
-            "`tests/test_step4_analysis.py::test_ua_is_derived_from_a_named_surface_not_from_power` checks."
+            "Series resistance network at the reference state. Resistances are in m2 K/W, area is in m2, overall coefficient is in W/(m2 K), and conductance is in MW/K. A salt-to-solid path includes the fluid film and half-thickness wall resistance. Each conductance equals the overall coefficient multiplied by area."
         ),
         header=[
             Cell("Path"),
@@ -733,16 +715,7 @@ def _section_heat_transfer(out: Chapter) -> None:
     out.add(
         Heading(2, "Convective heat transfer in the loop"),
         Paragraph(
-            "Every conductance in Equation ({eq:ch08_node}) that crosses a salt boundary is built from a "
-            "film coefficient, and every film coefficient in the platform comes from one chain of four "
-            "functions in `msr_em.step4_engine`. `_regime` forms the dimensionless groups from the loop "
-            "geometry, the salt property state and the mass flow rate. `_nusselt_forced` and "
-            "`_nusselt_natural` convert those groups into Nusselt numbers. `_film_coefficient` performs "
-            "the dimensional step to W/(m2 K). `_series_ua_mw_per_k` places the coefficient in series "
-            "with the wall and multiplies by an area. The chain runs once inside "
-            "`synthesize_step4_basis`, at the nominal flow and the design temperature rise, to build the "
-            "conductance network, and it runs again at every time step inside `run_step4_analysis` to "
-            "classify the flow regime and to report the dimensionless groups as a history."
+            "Each fluid-film coefficient follows from the current dimensionless flow and thermal groups. Forced and natural convection correlations provide Nusselt numbers. Conductivity and characteristic length convert the selected Nusselt number to a film coefficient. The fluid films and fixed wall resistance then determine the overall conductance. The nominal state establishes the reference network, and changing flow updates the fluid-film contribution during the transient."
         ),
         Paragraph(
             "The conductances themselves are assembled once. During a transient the two exchanger "
@@ -755,7 +728,7 @@ def _section_heat_transfer(out: Chapter) -> None:
             "The loop is represented as a single equivalent pipe, so the characteristic length is one "
             "hydraulic diameter and the velocity is the bulk velocity through one flow area. Both follow "
             "from the mass flow rate and the density, and the hydraulic diameter itself follows from the "
-            "flow area under the circular equivalence used by `_loop_spec`."
+            "flow area under the circular equivalence used by loop sizing."
         ),
         Equation(
             r"v = \frac{\dot{m}}{\rho A}, \qquad D_h = \sqrt{\frac{4A}{\pi}}, \qquad "
@@ -769,24 +742,15 @@ def _section_heat_transfer(out: Chapter) -> None:
                 (r"v", "bulk velocity in the equivalent pipe, m/s"),
                 (r"\dot{m}", "loop mass flow rate, kg/s"),
                 (r"\rho", "salt density at the loop reference temperature, kg/m3"),
-                (r"A", "flow area, m2, held in `HydraulicLoopSpec.flow_area_m2`"),
-                (r"D_h", "hydraulic diameter, m, held in `HydraulicLoopSpec.hydraulic_diameter_m`"),
+                (r"A", "flow area, m2, held in Hydraulic Loop Spec flow area m2"),
+                (r"D_h", "hydraulic diameter, m, held in Hydraulic Loop Spec hydraulic diameter m"),
                 (r"\mu", "dynamic viscosity, Pa s"),
                 (r"c_p", "specific heat capacity at constant pressure, J/(kg K)"),
                 (r"k", "thermal conductivity of the salt, W/(m K)"),
             ],
         ),
         Paragraph(
-            f"At the primary design point the numbers are a velocity of {float(design['velocity_m_s']):.2f} m/s, "
-            f"a Reynolds number of {float(design['re']):.3g}, and a Prandtl number of {float(design['pr']):.1f}. "
-            f"The Prandtl number is the value the property library returns for FLiBe at "
-            f"{props.reference_temp_c + 273.15:.0f} K and it is passed into the correlations unmodified. "
-            "That is worth stating because it was not always true: the correlation previously clamped the "
-            "Prandtl number into an air-like band before raising it to a power, which made the Nusselt "
-            "number stop responding to the fluid. "
-            "`tests/test_step4_analysis.py::test_prandtl_is_not_clamped_to_air_like_values` holds the "
-            "clamp out by checking that the Nusselt number still falls when the Prandtl number is pushed "
-            "below the old floor."
+            "At the nominal primary state, velocity, Reynolds number, and Prandtl number are calculated from the same flow area and material properties. The Prandtl number is passed directly into the selected heat-transfer correlation. This preserves the response of the fluid-film estimate to the salt viscosity, conductivity, and heat capacity."
         ),
         Paragraph(
             "A Prandtl number near twenty is the single most important property fact about a fluoride "
@@ -800,7 +764,7 @@ def _section_heat_transfer(out: Chapter) -> None:
         Heading(3, "The turbulent correlation"),
         Paragraph(
             "The turbulent branch is the Gnielinski correlation [@Gen76], implemented in "
-            "`_nusselt_forced`. It is a friction-factor-based form rather than a power law in the "
+            "forced-convection correlation. It is a friction-factor-based form rather than a power law in the "
             "Reynolds and Prandtl numbers, which is why it holds over the two decades of Prandtl number "
             "that cover molten salts."
         ),
@@ -826,7 +790,7 @@ def _section_heat_transfer(out: Chapter) -> None:
         ),
         Paragraph(
             "The friction factor inside Equation ({eq:ch08_gnielinski}) is evaluated smooth. "
-            "`_nusselt_forced` calls `_friction_factor` without the roughness and diameter arguments, so "
+            "forced-convection correlation calls Darcy friction calculation without the roughness and diameter arguments, so "
             "the heat transfer correlation sees a smooth pipe even though the pressure drop of section "
             f"8.5 sees the declared roughness of {primary.roughness_mm:.3f} mm. The effect is small and "
             f"it can be quantified: the smooth factor at the design point is 0.013727 against "
@@ -847,15 +811,17 @@ def _section_heat_transfer(out: Chapter) -> None:
         Heading(3, "The laminar limit and the transition"),
         Paragraph(
             "Below a Reynolds number of 2300 the model returns a constant Nusselt number of 4.36, held in "
-            "the module-level constant `_NU_LAMINAR`. That is the fully developed value for a circular "
+            "the module-level constant laminar Nusselt number. That is the fully developed value for a circular "
             "duct at uniform wall heat flux. It carries no entrance-length correction and no dependence "
             "on the Prandtl number, both of which a laminar entrance form does carry. The classical "
             "entrance form is Hausen [@Hau43], written below for comparison."
         ),
         Equation(
-            r"\mathrm{Nu}_{\mathrm{lam}} = 4.36, \qquad "
-            r"\mathrm{Nu}_{\mathrm{Hausen}} = 3.66 + \frac{0.0668\,\Gamma}{1 + 0.04\,\Gamma^{2/3}}, \qquad "
-            r"\Gamma = \frac{D_h}{L}\,\mathrm{Re}\,\mathrm{Pr}",
+            r"""\begin{aligned}
+\mathrm{Nu}_{\mathrm{lam}} &= 4.36 \\
+\mathrm{Nu}_{\mathrm{Hausen}} &= 3.66 + \frac{0.0668\,\Gamma}{1 + 0.04\,\Gamma^{2/3}} \\
+\Gamma &= \frac{D_h}{L}\,\mathrm{Re}\,\mathrm{Pr}
+\end{aligned}""",
             label="ch08_hausen",
             where=[
                 (r"\mathrm{Nu}_{\mathrm{lam}}", "the constant the model uses in the laminar branch"),
@@ -875,17 +841,17 @@ def _section_heat_transfer(out: Chapter) -> None:
             "is not the dominant error."
         ),
         Paragraph(
-            "Between a Reynolds number of 2300 and 10000, held in `_RE_LAMINAR` and `_RE_TURBULENT`, the "
+            "Between a Reynolds number of 2300 and 10000, held in laminar Reynolds threshold and turbulent Reynolds threshold, the "
             "model blends the two branches linearly in the Reynolds number. The blend is applied to the "
             "Nusselt number, and the turbulent end of the blend is Gnielinski evaluated at the fixed "
             "upper Reynolds number rather than at the current one, which is what makes the blended "
             "function continuous at both ends."
         ),
         Equation(
-            r"\mathrm{Nu}_f = \begin{cases} 4.36, & \mathrm{Re} \le 2300 \\[4pt] "
-            r"(1-w)\,4.36 + w\,\mathrm{Nu}_{\mathrm{Gn}}(10^4), & 2300 < \mathrm{Re} < 10^4 \\[4pt] "
-            r"\mathrm{Nu}_{\mathrm{Gn}}(\mathrm{Re}), & \mathrm{Re} \ge 10^4 \end{cases}, \qquad "
-            r"w = \frac{\mathrm{Re} - 2300}{10^4 - 2300}",
+            r"""\begin{aligned}
+\mathrm{Nu}_f &= \begin{cases} 4.36, & \mathrm{Re} \le 2300 \\[4pt] (1-w)\,4.36 + w\,\mathrm{Nu}_{\mathrm{Gn}}(10^4), & 2300 < \mathrm{Re} < 10^4 \\[4pt] \mathrm{Nu}_{\mathrm{Gn}}(\mathrm{Re}), & \mathrm{Re} \ge 10^4 \end{cases} \\
+w &= \frac{\mathrm{Re} - 2300}{10^4 - 2300}
+\end{aligned}""",
             label="ch08_nusselt_blend",
             where=[
                 (r"\mathrm{Nu}_f", "forced-convection Nusselt number as the model returns it"),
@@ -894,20 +860,14 @@ def _section_heat_transfer(out: Chapter) -> None:
             ],
         ),
         Paragraph(
-            "The blend matters because of what the alternative does. A hard switch at a Reynolds number "
-            "of 2300 puts a step change into the film coefficient, and a loop drifting across the "
-            "transition during a coastdown then shows a discontinuity in cooling that no physical system "
-            "exhibits. With the Prandtl number of this salt the jump would be more than a factor of "
-            "three: the laminar value is 4.36 and the Gnielinski value at a Reynolds number of 10000 is "
-            "113.6. `tests/test_step4_analysis.py::test_nusselt_is_continuous_across_laminar_turbulent_"
-            "transition` holds the relative change across a Reynolds number of 2300 below 10 percent."
+            "A continuous blend connects the laminar and turbulent heat-transfer branches. This avoids an artificial discontinuity in film coefficient when a coastdown crosses the transition interval. For the reference salt, the laminar Nusselt value is 4.36 and the turbulent value at a Reynolds number of 10000 is about 113.6. The blend is a declared closure for the intervening regime."
         ),
         Heading(3, "Mixed convection"),
         Paragraph(
             "Buoyancy does not switch off because a pump is running. The model therefore evaluates a "
             "free-convection Nusselt number alongside the forced one at every state and combines them. "
             "The free-convection form is the all-Rayleigh correlation of Churchill and Chu [@Chu75], "
-            "implemented in `_nusselt_natural`."
+            "implemented in natural-convection correlation."
         ),
         Equation(
             r"\mathrm{Nu}_n = \left(0.825 + \frac{0.387\,\mathrm{Ra}^{1/6}}"
@@ -924,16 +884,7 @@ def _section_heat_transfer(out: Chapter) -> None:
             ],
         ),
         Paragraph(
-            "The Prandtl number appears once in Equation ({eq:ch08_churchill_chu}), inside the bracketed "
-            "correction, and the Rayleigh number that feeds it already contains the Prandtl number "
-            "through its definition. Applying a further Prandtl correction to the Rayleigh number "
-            "double-counts it, and for a fluid at a Prandtl number of twenty that inflates the free "
-            "convection coefficient by a factor of about 2.7. Because natural circulation is the "
-            "credited passive heat removal mechanism after a pump trip, the error ran in the optimistic "
-            "direction on the transient where it matters most. "
-            "`tests/test_step4_analysis.py::test_natural_convection_does_not_double_count_prandtl` holds "
-            "the residual Prandtl sensitivity at fixed Rayleigh number below a factor of 1.5 over a "
-            "twentyfold change in the Prandtl number, which is the signature of a single application."
+            "The Churchill and Chu relation uses Rayleigh number and a separate Prandtl-dependent correction. Rayleigh number already contains Prandtl number through its definition. The correlation is evaluated in that stated form, with each dependence included once. This convention is particularly important for high-Prandtl-number salts."
         ),
         Paragraph(
             f"At the primary design point the free-convection Nusselt number is "
@@ -945,16 +896,16 @@ def _section_heat_transfer(out: Chapter) -> None:
         ),
         Paragraph(
             f"The regime label the engine reports is set from the Richardson number, the ratio of the "
-            f"Grashof number to the square of the Reynolds number. `_regime` calls the flow forced when "
+            f"Grashof number to the square of the Reynolds number. flow-regime evaluation calls the flow forced when "
             f"the Richardson number is below 0.10 and the Reynolds number is above 4000, mixed when the "
             f"Richardson number is below 10, and natural above that. At the design point the Richardson "
-            f"number is {float(design['ri']):.3f} and the label is {str(design['regime'])}. The label is "
+            f"number is {float(design['ri']):.3f} and the label is {design['regime']!s}. The label is "
             "diagnostic only. No correlation branches on it, and the mixed Nusselt number of Equation "
             "({eq:ch08_nusselt_mixed}) is used in every regime."
         ),
         Paragraph(
             "One assumption inside the free-convection branch should be named. The Grashof number in "
-            "`_regime` uses the hydraulic diameter as its characteristic length, while the Churchill and "
+            "flow-regime evaluation uses the hydraulic diameter as its characteristic length, while the Churchill and "
             "Chu correlation was established for a vertical plate whose characteristic length is its "
             "height. For a loop of this diameter the two differ by close to an order of magnitude, and "
             "the Rayleigh number enters Equation ({eq:ch08_churchill_chu}) at the one-sixth power, so the "
@@ -986,20 +937,11 @@ def _section_heat_transfer(out: Chapter) -> None:
         ),
         _convection_table(),
         Paragraph(
-            "One simplification in the assembly is worth a sentence. `synthesize_step4_basis` evaluates "
-            "the salt film coefficient once, from the primary loop at its nominal state, and uses that "
-            "single value on the salt side of every salt-to-solid path and on both sides of every "
-            "exchanger. The primary hydraulic diameter is the only characteristic length the synthesizer "
-            "establishes, so a path-specific length would be invented rather than derived, and the module "
-            "docstring says so at the point of use."
+            "The synthesized thermal surfaces use the nominal primary salt-film estimate as their reference fluid-film scale. During a transient, the relevant loop flow changes the fluid contribution to each conductance. The wall contribution remains fixed by material conductivity and thickness. This reduced formulation is stated explicitly so that a conductance change can be traced to its fluid or solid resistance."
         ),
         Heading(3, "The overall coefficient and the wall resistance"),
         Paragraph(
-            "A film coefficient is not a conductance. The model reaches one by adding the resistances in "
-            "series across the surface and then multiplying by an area. Both steps are forced by the "
-            "`HeatTransferSurface` type in `msr_em.step4_models`, which requires an area, a named source "
-            "for that area, a wall thickness and a wall conductivity before it will yield an overall "
-            "coefficient."
+            "Overall conductance follows from a specified exchange area and a series thermal-resistance network. Each path has a wall thickness, wall conductivity, and the applicable fluid films. Their dimensions determine the overall coefficient and the product of coefficient and area."
         ),
         Equation(
             r"\frac{1}{U} = \frac{1}{h_h} + \frac{t_w}{k_w} + \frac{1}{h_c}",
@@ -1014,16 +956,12 @@ def _section_heat_transfer(out: Chapter) -> None:
                 (r"h_c", "cold-side film coefficient, W/(m2 K), absent for a path into a lumped solid"),
                 (r"t_w", "wall thickness on the conduction path, m"),
                 (r"k_w", "wall thermal conductivity, W/(m K)"),
-                (r"A", "heat transfer area, m2, from `HeatTransferSurface.area_m2`"),
+                (r"A", "heat transfer area, m2, from Heat Transfer Surface area m2"),
                 (r"UA", "path conductance, reported in MW/K"),
             ],
         ),
         Paragraph(
-            "For a path from salt into a lumped solid there is no cold-side film. The conduction path is "
-            "half the wall thickness, not the whole of it, because the node temperature is a volume mean "
-            "and the resistance from the wetted surface to that mean is the half thickness. That is the "
-            "lumped-capacitance assumption written into the geometry, and the absence of a Biot number "
-            "check against it is carried in `STATUS.md` as an open item."
+            "For transfer from salt to a lumped solid node, the conduction distance is half the wall thickness. The solid-node temperature represents a volume mean. The path from the wetted surface to that mean is therefore represented by the half-thickness resistance under the lumped-capacitance approximation."
         ),
         Paragraph(
             f"The core-to-vessel path shows why the wall matters. Its film resistance is "
@@ -1051,32 +989,22 @@ def _section_heat_transfer(out: Chapter) -> None:
             f"ill-characterised gap, and the model stands an assumed contact and radiation conductance of "
             f"{gap.surface.hot_side_h_w_m2_k:.0f} W/(m2 K) on each face in place of a film. The resulting "
             f"overall coefficient is {gap.surface.overall_u_w_m2_k:.0f} W/(m2 K) and the conductance is "
-            f"{gap.ua_mw_per_k:.4f} MW/K, the smallest in the network. The `area_source` and `correlation` "
+            f"{gap.ua_mw_per_k:.4f} MW/K, the smallest in the network. The area source and correlation "
             "fields on that surface both say engineering judgement, which is the mechanism by which an "
             "assumed number stays visible to a reader of the basis rather than becoming indistinguishable "
             "from a derived one."
         ),
         _resistance_table(),
         Paragraph(
-            "The reason the surface type is mandatory is historical and specific. The exchanger "
-            "conductance in this module was once set to 0.030 times the rated power in megawatts. A "
-            "conductance has units of W/K and cannot be proportional to a power, and the consequence was "
-            "that the same reactor rated at twice the power was given twice the conductance through an "
-            "unchanged exchanger. Requiring an area and a resistance network makes that error "
-            "unrepresentable, and "
-            "`tests/test_step4_analysis.py::test_ua_is_derived_from_a_named_surface_not_from_power` "
-            "checks every path in the basis for it."
+            "The conductance model retains the physical roles of area, fluid convection, and wall conduction. Changing rated power can change synthesized geometry or flow, which then changes conductance through the stated balances. A power change alone does not prescribe an independent heat-transfer coefficient. This construction supports consistent geometry and thermal sensitivity studies."
         ),
         Figure(
             caption=(
-                "Reynolds, Prandtl, Grashof, Rayleigh and Richardson numbers and the mixed Nusselt number "
-                "for the primary and balance of plant loops over a transient, with the regime label "
-                "annotated."
+                "Reynolds, Prandtl, Richardson and mixed Nusselt numbers in the primary loop. The curves show the 600 s reference calculation. All four quantities are dimensionless."
             ),
             label="ch08_regime_dashboard",
             placeholder=(
-                "Plotly regime dashboard from `msr_em.step4_plotly.regime_dashboard`, rendered by "
-                "pages/3_Thermal_Hydraulics.py for the default 400 MW case"
+                "Plotly regime dashboard from regime dashboard, rendered by pages/3_Thermal_Hydraulics.py for the default 400 MW case"
             ),
         ),
     )
@@ -1119,8 +1047,8 @@ def _pressure_drop_rows() -> list[tuple[str, list[str]]]:
         haaland = float(regime["friction_factor"])
         colebrook = _colebrook_friction_factor(float(regime["re"]), roughness_m, loop.hydraulic_diameter_m)
         dynamic_head_bar = 0.5 * density * velocity**2 / 1.0e5
-        friction_bar = float(regime["pressure_drop_bar"])
-        form_bar = _FORM_LOSS_COEFFICIENT * dynamic_head_bar
+        friction_bar = float(regime["distributed_pressure_drop_bar"])
+        form_bar = float(regime["local_pressure_drop_bar"])
         total_bar = friction_bar + form_bar
         volumetric_m3_s = loop.nominal_flow_kg_s / density
         columns.append(
@@ -1152,9 +1080,9 @@ def _pressure_drop_rows() -> list[tuple[str, list[str]]]:
         ("Relative roughness", "relative_roughness", 3),
         ("Bulk velocity (m/s)", "velocity", 4),
         ("Reynolds number", "reynolds", 4),
-        ("Haaland friction factor", "haaland", 4),
-        ("Colebrook friction factor", "colebrook", 4),
-        ("Haaland deviation (percent)", "deviation", 3),
+        ("Accepted Colebrook factor", "haaland", 4),
+        ("Independent Colebrook factor", "colebrook", 4),
+        ("Relative solver difference (%)", "deviation", 3),
         ("Dynamic head (bar)", "dynamic_head", 4),
         ("Distributed friction drop (bar)", "friction", 4),
         ("Form loss drop at K equal to 2.5 (bar)", "form", 4),
@@ -1171,16 +1099,10 @@ def _pressure_drop_table() -> Table:
     rows: list[list[Cell]] = []
     for label, values in _pressure_drop_rows():
         rows.append([Cell(label)] + [Cell(value, align="center") for value in values])
-    headers = [Cell("Quantity")] + [
-        Cell(label.replace(" loop", ""), align="center") for label, _loop, _props, _regime in _loop_states()
-    ]
+    headers = [Cell("Quantity")] + [Cell(label.replace(" loop", ""), align="center") for label, _loop, _props, _regime in _loop_states()]
     return Table(
         caption=(
-            "Pressure drop breakdown at the design point, generated from the loop geometry in the step 4 "
-            "basis and the friction factor in `msr_em.step4_engine._friction_factor`. The Colebrook row is "
-            "computed in the report module by fixed-point iteration and is not part of the solver; it is "
-            "present so the deviation of the explicit Haaland form can be read directly. The form loss row "
-            "uses the same coefficient the engine applies in its natural circulation balance."
+            "Design-point pressure losses from the synthesized equivalent loop geometry. The accepted turbulent friction factor solves the Colebrook relation. An independent fixed-point solution provides an algebraic comparison. Local losses use the same coefficient as the natural-circulation balance."
         ),
         header=headers,
         rows=rows,
@@ -1190,277 +1112,217 @@ def _pressure_drop_table() -> Table:
 
 
 def _section_pressure_drop(out: Chapter) -> None:
-    rows = {label: values for label, values in _pressure_drop_rows()}
-    primary = _basis().primary_loop
-    design = _design_point()
     out.add(
-        Heading("8.5 Pressure drop, friction factor and pump head", level=2),
+        Heading(2, "Distributed and local pressure losses"),
         Paragraph(
-            "The hydraulic side of the model exists to answer two questions that the energy balance of "
-            "section 8.3 cannot reach on its own. The first is how much pumping power the forced "
-            "circulation loops require, because that power is a parasitic load on the plant and it appears "
-            "in the core as a heat source. The second is how much resistance stands against the buoyancy "
-            "head when the pumps stop, because that resistance sets the natural circulation flow that "
-            "section 8.6 solves for. Both follow from a single loop resistance, expressed as a pressure "
-            "drop at a stated flow rate, and both are computed inside "
-            "`msr_em.step4_engine._regime`, which returns the drop as its `pressure_drop_bar` entry."
-        ),
-        Paragraph(
-            "The loop is treated as one equivalent pipe. Its length, hydraulic diameter, flow area and "
-            "absolute roughness are the four geometric numbers listed in table {tab:ch08_loops} and "
-            "repeated with their derived ratios in table {tab:ch08_pressure_drop}. Everything in this "
-            "section is the Darcy-Weisbach relation applied to that pipe, with a friction factor supplied "
-            "by a correlation and a form loss supplied by a coefficient."
+            "The hydraulic model evaluates distributed friction and local losses with the same loop "
+            "velocity and density. The distributed term depends on length, hydraulic diameter, Reynolds "
+            "number, and roughness. The local term uses a declared loss coefficient. Both terms enter "
+            "the pressure-drop output and the natural-circulation pressure balance."
         ),
         Equation(
-            latex=r"\Delta p_{f} = f\,\frac{L}{D_{h}}\,\frac{1}{2}\rho v^{2}",
+            r"\Delta p=\left(f_D\frac{L}{D_h}+K\right)\frac{\rho v^2}{2}",
             label="ch08_darcy",
             where=[
-                (r"\Delta p_{f}", "distributed friction pressure drop around the loop, Pa"),
-                ("f", "Darcy friction factor, dimensionless"),
-                ("L", "equivalent flow length of the loop, m"),
-                ("D_{h}", "hydraulic diameter of the equivalent pipe, m"),
-                (r"\rho", "salt density at the loop bulk temperature, kg/m3"),
-                ("v", "bulk velocity, equal to the mass flow rate divided by density and flow area, m/s"),
+                (r"f_D", "Darcy friction factor"),
+                ("K", "total local loss coefficient"),
+                ("L", "loop length in m"),
+                (r"D_h", "hydraulic diameter in m"),
+                ("v", "bulk velocity in m/s"),
             ],
         ),
         Paragraph(
-            "The group one half rho v squared is the dynamic head. Writing the drop as a friction factor "
-            "times a slenderness ratio times a dynamic head separates the three things that can change "
-            "independently. The slenderness ratio is fixed by geometry once the loop is sized. The dynamic "
-            "head scales with the square of the flow rate at fixed geometry. The friction factor is the "
-            "only term that carries any physics beyond that, and it is where the correlation choice "
-            "matters. For the primary loop at the design point the three factors are "
-            + _num(design["friction_factor"])
-            + ", "
-            + _num(primary.length_m / primary.hydraulic_diameter_m)
-            + " and "
-            + rows["Dynamic head (bar)"][0]
-            + " bar, giving the "
-            + rows["Distributed friction drop (bar)"][0]
-            + " bar entry in table {tab:ch08_pressure_drop}."
-        ),
-        Paragraph(
-            "Below a Reynolds number of `_RE_LAMINAR`, which the engine sets to 2300, the friction factor "
-            "is the exact Poiseuille result for fully developed laminar flow in a circular duct. That "
-            "branch needs no correlation and no roughness, because a laminar velocity profile does not "
-            "interact with wall texture."
+            "HydraulicLoopSpec records the local loss coefficient. Its default value is 2.5. The "
+            "pressure-loss and friction multipliers scale the total resistance. The roughness multiplier "
+            "changes the absolute roughness before the flow calculation. The returned basis records "
+            "the applied roughness, while the input basis remains unchanged."
         ),
         Equation(
-            latex=r"f_{\mathrm{lam}} = \frac{64}{Re}",
-            label="ch08_poiseuille",
-            where=[
-                (r"f_{\mathrm{lam}}", "laminar Darcy friction factor, dimensionless"),
-                ("Re", "Reynolds number defined by {eq:ch08_reynolds}"),
-            ],
-        ),
-        Paragraph(
-            "Above the laminar limit the friction factor depends on both the Reynolds number and the "
-            "relative roughness, and the reference result is the implicit relation of Colebrook "
-            "[@Col39]. It is implicit because the friction factor appears on both sides, so it must be "
-            "solved iteratively."
-        ),
-        Equation(
-            latex=(
-                r"\frac{1}{\sqrt{f}} = -2\log_{10}\!\left[\frac{\varepsilon}{3.7\,D_{h}} "
-                r"+ \frac{2.51}{Re\sqrt{f}}\right]"
-            ),
-            label="ch08_colebrook",
-            where=[
-                ("f", "Darcy friction factor, dimensionless"),
-                (r"\varepsilon", "absolute wall roughness, m"),
-                ("D_{h}", "hydraulic diameter, m"),
-                ("Re", "Reynolds number, dimensionless"),
-            ],
-        ),
-        Paragraph(
-            "The engine does not iterate. It evaluates the explicit approximation of Haaland [@Haa83], "
-            "which reproduces the Colebrook curve to within a few percent across the whole turbulent "
-            "range and costs one logarithm."
-        ),
-        Equation(
-            latex=(
-                r"\frac{1}{\sqrt{f}} = -1.8\log_{10}\!\left[\frac{6.9}{Re} "
-                r"+ \left(\frac{\varepsilon}{3.7\,D_{h}}\right)^{1.11}\right]"
-            ),
+            r"\frac{1}{\sqrt{f_D}}=-1.8\log_{10}\left[\frac{6.9}{\mathrm{Re}}+"
+            r"\left(\frac{\epsilon}{3.7D_h}\right)^{1.11}\right]",
             label="ch08_haaland",
-            where=[
-                ("f", "Darcy friction factor, dimensionless"),
-                (r"\varepsilon", "absolute wall roughness, m"),
-                ("D_{h}", "hydraulic diameter, m"),
-                ("Re", "Reynolds number, dimensionless"),
-            ],
+            where=[(r"\epsilon", "absolute roughness in m"), (r"\mathrm{Re}", "Reynolds number")],
         ),
         Paragraph(
-            "Table {tab:ch08_pressure_drop} quantifies the substitution. The report module solves "
-            "{eq:ch08_colebrook} by fixed-point iteration in `_colebrook_friction_factor`, purely so the "
-            "comparison can be printed, and lists both values. On the primary loop the Haaland factor is "
-            + rows["Haaland friction factor"][0]
-            + " against a Colebrook value of "
-            + rows["Colebrook friction factor"][0]
-            + ", a deviation of "
-            + rows["Haaland deviation (percent)"][0]
-            + " percent. The intermediate and balance of plant loops deviate by "
-            + rows["Haaland deviation (percent)"][1]
-            + " and "
-            + rows["Haaland deviation (percent)"][2]
-            + " percent. All three are well inside the scatter of the roughness itself, which for a drawn "
-            "or machined salt piping surface is not known to better than a factor of two before the loop "
-            "is built."
+            "The Haaland relation provides an initial estimate for the turbulent friction solve. The accepted factor satisfies the implicit Colebrook relation. The laminar branch uses 64 divided by Reynolds number, and a continuous blend connects the branches between Reynolds numbers 2300 and 10000. At very low velocity, the laminar pressure loss is evaluated directly to avoid division by a vanishing Reynolds number."
         ),
-        Paragraph(
-            "The roughness does reach the answer. The relative roughness of the primary loop is "
-            + rows["Relative roughness"][0]
-            + ", small enough that the flow sits near the smooth-wall asymptote, and the Reynolds term "
-            "still dominates the bracket of {eq:ch08_haaland}. Even so, dropping the roughness entirely "
-            "changes the factor by about two percent, and the platform enforces that the argument is not "
-            "ignored. The check is "
-            "`tests/test_step4_analysis.py::test_friction_factor_consumes_roughness`, which evaluates "
-            "`_friction_factor` at one Reynolds number with two different roughness values and requires "
-            "the results to differ. An earlier version of the function accepted a roughness argument and "
-            "never used it, so the test exists to keep a silently discarded argument from returning."
-        ),
-        Paragraph(
-            "Between the two branches the engine interpolates rather than switching. The transition region "
-            "runs from `_RE_LAMINAR` to `_RE_TURBULENT`, which is 2300 to 1e4, and inside it the factor is "
-            "a linear blend of the laminar value at 2300 and the turbulent value at 1e4. The blend is not "
-            "a physical model of transition. It is a device that keeps the factor continuous, because a "
-            "step change in friction factor inside a transient solve produces a step change in the flow "
-            "rate and the implicit thermal step of section 8.2 then has to absorb it."
-        ),
+        Equation(r"\Delta p_f=\frac{32\mu L v}{D_h^2}", label="ch08_laminar_loss", where=[(r"\mu", "dynamic viscosity in Pa s")]),
         Equation(
-            latex=(
-                r"f = (1-\lambda)\,\frac{64}{Re_{\mathrm{lam}}} + \lambda\,f_{\mathrm{turb}}"
-                r"(Re_{\mathrm{turb}}), \qquad "
-                r"\lambda = \frac{Re - Re_{\mathrm{lam}}}{Re_{\mathrm{turb}} - Re_{\mathrm{lam}}}"
-            ),
-            label="ch08_friction_blend",
-            where=[
-                (r"\lambda", "blend fraction, zero at the laminar limit and one at the turbulent limit"),
-                (r"Re_{\mathrm{lam}}", "laminar limit, 2300, held as `_RE_LAMINAR`"),
-                (r"Re_{\mathrm{turb}}", "turbulent limit, 1e4, held as `_RE_TURBULENT`"),
-                (r"f_{\mathrm{turb}}", "friction factor from {eq:ch08_haaland}"),
-            ],
-        ),
-        Paragraph(
-            "The two anchor values of the blend are 0.02783 at the laminar end and 0.03089 at the "
-            "turbulent end for a smooth wall, so the interpolated band is narrow and the blend introduces "
-            "no discontinuity worth reporting. The same blend structure appears in the Nusselt number of "
-            "section 8.4, and for the same reason."
-        ),
-        Paragraph(
-            "Bends, tees, valves, entrances, exits, headers and the tube bundles of the exchangers all "
-            "remove head without contributing length. The standard treatment lumps them into a set of "
-            "form loss coefficients, each multiplying the local dynamic head, and sums them into one loop "
-            "coefficient."
-        ),
-        Equation(
-            latex=r"\Delta p_{m} = \left(\sum_{i} K_{i}\right)\frac{1}{2}\rho v^{2}",
-            label="ch08_minor",
-            where=[
-                (r"\Delta p_{m}", "total form loss pressure drop, Pa"),
-                ("K_{i}", "form loss coefficient of fitting i, dimensionless"),
-                (r"\rho", "salt density, kg/m3"),
-                ("v", "bulk velocity in the reference cross section, m/s"),
-            ],
-        ),
-        Paragraph(
-            "The model does not carry a fitting list. It carries one number for the whole sum. In the "
-            "natural circulation balance the coefficient is `_FORM_LOSS_COEFFICIENT`, equal to 2.5, added "
-            "to the distributed term before the balance is solved. In the loop sizing correlation inside "
-            "`_loop_spec` the coefficient is `_SCREENING_MINOR_K`, equal to 0.085, multiplying the same "
-            "dynamic head. The two numbers describe the same fittings and differ by a factor of about "
-            "thirty, which is the clearest single indicator that neither is a fitting inventory. A "
-            "coefficient of 2.5 for a loop with several bends, an exchanger pass and a pump suction and "
-            "discharge is a defensible screening value. A coefficient of 0.085 is not, and section 8.10 "
-            "records it."
-        ),
-        Paragraph(
-            "Adding the two contributions gives the total loop resistance, and dividing by the specific "
-            "weight of the salt gives the head a pump must supply against it. Multiplying the resistance "
-            "by the volumetric flow rate gives the hydraulic power delivered to the fluid, which is the "
-            "pump shaft power before the efficiency of the pump and its drive are applied."
-        ),
-        Equation(
-            latex=(
-                r"\Delta p_{\mathrm{loop}} = \Delta p_{f} + \Delta p_{m}, \qquad "
-                r"H = \frac{\Delta p_{\mathrm{loop}}}{\rho g}, \qquad "
-                r"\dot W_{h} = \frac{\dot m}{\rho}\,\Delta p_{\mathrm{loop}}"
-            ),
+            r"\Delta p_m=K\frac{\rho v^2}{2},\qquad H=\frac{\Delta p}{\rho g},\qquad "
+            r"\dot W_h=\frac{\dot m}{\rho}\Delta p",
             label="ch08_pump_head",
             where=[
-                (r"\Delta p_{\mathrm{loop}}", "total loop resistance at the stated flow rate, Pa"),
-                ("H", "equivalent pump head, m of salt"),
-                (r"\dot W_{h}", "hydraulic power delivered to the fluid, W"),
-                (r"\dot m", "loop mass flow rate, kg/s"),
-                ("g", "gravitational acceleration, 9.81 m/s2, held as `G_M_S2`"),
+                (r"\Delta p_m", "local pressure loss in Pa"),
+                ("H", "equivalent hydraulic head in m"),
+                (r"\dot W_h", "hydraulic power in W"),
             ],
-        ),
-        Paragraph(
-            "The resulting numbers are small. The primary loop resistance at the design point is "
-            + rows["Total loop resistance (bar)"][0]
-            + " bar, which is an equivalent head of "
-            + rows["Equivalent pump head (m)"][0]
-            + " m of salt and a hydraulic power of "
-            + rows["Hydraulic power (kW)"][0]
-            + " kW against a thermal rating of 400 MW. The intermediate and balance of plant loops give "
-            + rows["Hydraulic power (kW)"][1]
-            + " kW and "
-            + rows["Hydraulic power (kW)"][2]
-            + " kW. A pumping load of a few tens of kilowatts on a 400 MW thermal plant is two orders of "
-            "magnitude below what a built salt loop of this duty requires."
-        ),
-        Paragraph(
-            "The reason is geometric and it is worth stating plainly, because it propagates into every "
-            "hydraulic number in this section. The loop sizing in `_loop_spec` fixes the design velocity "
-            "at 1.25 m/s and then solves for the flow area that carries the rated volumetric flow at that "
-            "velocity. At 400 MW thermal with a 45 K primary rise the rated flow is "
-            + _num(primary.nominal_flow_kg_s)
-            + " kg/s, which at the design point density is "
-            + _num(primary.nominal_flow_kg_s / _basis().primary_properties.density_kg_m3)
-            + " m3/s, and carrying that at 1.25 m/s requires a flow area of "
-            + _num(primary.flow_area_m2)
-            + " m2 and a hydraulic diameter of "
-            + _num(primary.hydraulic_diameter_m)
-            + " m. A single 1.3 m bore duct is not how a primary salt loop is built. A real loop uses "
-            "several smaller pipes at higher velocity, and both the velocity and the diameter enter the "
-            "resistance strongly: the drop scales with the square of the velocity and inversely with the "
-            "diameter through the slenderness ratio. Two parallel pipes at half the area each and twice "
-            "the velocity would raise the resistance by roughly an order of magnitude."
-        ),
-        Paragraph(
-            "That one equivalent pipe is a deliberate choice for this milestone and not an oversight. The "
-            "quantity the transient solver needs from the hydraulic side is the ratio of the buoyancy head "
-            "to the loop resistance, and that ratio is much less sensitive to the sizing convention than "
-            "either term alone, because raising the velocity raises the resistance and shrinking the "
-            "diameter raises the buoyancy-driven velocity that the same head can sustain. The absolute "
-            "pumping power is reported because the model computes it, and it is labelled in section 8.10 "
-            "as a screening number rather than a design number."
-        ),
-        Paragraph(
-            "One further number in table {tab:ch08_pressure_drop} deserves a note. The stored screening "
-            "allowance is the `nominal_pressure_drop_bar` field of the loop specification, set once during "
-            "synthesis from the correlation in `_loop_spec` using a constant friction factor of 0.02 held "
-            "as `_SCREENING_FRICTION_F`. It is "
-            + rows["Stored screening allowance (bar)"][0]
-            + " bar for the primary loop against the "
-            + rows["Distributed friction drop (bar)"][0]
-            + " bar that the solved Haaland factor gives for the same geometry. The stored value is not "
-            "used by the transient solver. The solver always re-evaluates {eq:ch08_darcy} at the current "
-            "flow and the current density, so the stored field serves only as a synthesis-time record of "
-            "what the sizing step assumed."
         ),
         _pressure_drop_table(),
         Paragraph(
-            "During a transient the whole resistance scales. The `_regime` function takes a resistance "
-            "multiplier argument that the scenario layer raises when a line is blocked, a valve is "
-            "throttled or salt is freezing in a channel, and it multiplies the friction term directly. The "
-            "same multiplier enters the natural circulation solve of section 8.6. Combined with the "
-            "velocity dependence of {eq:ch08_darcy}, that gives the resistance a quadratic dependence on "
-            "flow and a linear dependence on blockage, which is the pair of sensitivities a screening "
-            "hydraulic model needs to have."
+            "The table is evaluated from the same regime function used by the transient solver. "
+            "The independent Colebrook value provides a comparison for the turbulent friction factor. "
+            "The stored synthesis allowance is retained as a separate input record. It does not replace "
+            "the loss calculated from the current state."
         ),
     )
 
 
-# PART6
+def _section_natural_circulation(out: Chapter) -> None:
+    from msr_em.report.content.model_results import natural_circulation_results
+
+    results = natural_circulation_results()
+    out.add(
+        Heading(2, "Converged natural circulation"),
+        Paragraph(
+            "Natural circulation is the positive velocity at which buoyancy balances hydraulic losses. "
+            "The friction factor depends on that velocity through Reynolds number. The solver therefore "
+            "evaluates the friction factor inside a bracketed root solve. The earlier calculation used "
+            "one friction value from a guessed velocity of 0.2 m/s."
+        ),
+        Equation(
+            r"F(v)=m_R\left[\Delta p_f(v)+K\frac{\rho v^2}{2}\right]-\rho g\alpha\Delta T H_e=0",
+            label="ch08_natural_balance",
+            where=[
+                (r"m_R", "total resistance multiplier"),
+                (r"\alpha", "volumetric thermal expansion coefficient in 1/K"),
+                (r"H_e", "loop elevation difference in m"),
+            ],
+        ),
+        Paragraph(
+            "The lower bracket is zero velocity. The upper bracket expands until its resistance exceeds "
+            "the buoyancy head. Brent's method then solves the scalar balance. The absolute velocity "
+            "tolerance is 1e-13 m/s and the relative tolerance is 1e-12. Nonpositive driving temperature "
+            "difference or elevation returns zero flow. An inactive loop also returns zero. [@ScipyBrent26]"
+        ),
+        Table(
+            caption="Natural circulation for the reference primary geometry. Properties remain fixed at the design state to isolate the pressure-balance method.",
+            header=[
+                Cell("Temperature difference (K)"),
+                Cell("Fixed-velocity estimate (kg/s)"),
+                Cell("Solved flow (kg/s)"),
+                Cell("Relative pressure residual"),
+            ],
+            rows=[
+                [
+                    Cell(f"{r['delta_t_k']:.0f}"),
+                    Cell(f"{r['previous_flow_kg_s']:.3f}"),
+                    Cell(f"{r['flow_kg_s']:.3f}"),
+                    Cell(f"{r['relative_pressure_residual']:.2e}"),
+                ]
+                for r in results
+            ],
+            label="ch08_natural_results",
+            column_widths=[2360, 2300, 2300, 2400],
+        ),
+        Paragraph(
+            "The comparison holds geometry, buoyancy, and local losses constant. The change in flow "
+            "comes from evaluating friction at the solved Reynolds number. A second verification case "
+            "removes local losses and uses a low driving head. Its numerical result agrees with the "
+            "closed-form laminar solution to a relative tolerance of 1e-10."
+        ),
+        Figure(
+            caption="Natural-circulation comparison at fixed design properties. The converged calculation closes the pressure balance at each temperature difference.",
+            label="ch08_natural_comparison",
+            placeholder="Natural circulation flow and pressure residual comparison",
+        ),
+    )
+
+
+def _section_heat_exchanger(out: Chapter) -> None:
+    out.add(
+        Heading(2, "Heat transfer updated from the current state"),
+        Paragraph(
+            "Each transient step updates density, viscosity, conductivity, and Prandtl number from the "
+            "salt property registry. Current flow determines Reynolds number. Forced and natural "
+            "convection correlations produce the film coefficient. The heat-transfer area and wall "
+            "geometry remain fixed during the transient."
+        ),
+        Equation(
+            r"r_h(t)=\frac{h_h(t)}{h_{h,0}},\qquad r_c(t)=\frac{h_c(t)}{h_{c,0}}",
+            label="ch08_film_update",
+            where=[(r"r_h", "hot-side film ratio"), (r"r_c", "cold-side film ratio"), ("0", "reference state of the corresponding loop")],
+        ),
+        Equation(
+            r"UA(t)=\frac{A}{1/[h_{h,s}r_h(t)]+\delta/k_w+1/[h_{c,s}r_c(t)]}",
+            label="ch08_dynamic_ua",
+            where=[
+                (r"h_{h,s}", "hot-side film coefficient recorded in the sized surface"),
+                (r"h_{c,s}", "cold-side film coefficient recorded in the sized surface"),
+                (r"\delta", "wall conduction path in m"),
+                (r"k_w", "wall conductivity in W/(m K)"),
+            ],
+        ),
+        Paragraph(
+            "The ratios preserve the declared surface sizing at its reference state. A primary exchanger "
+            "uses primary and intermediate film updates. An intermediate exchanger uses intermediate "
+            "and balance-of-plant updates. The sink path updates its fluid side and retains the specified "
+            "boundary film. Salt-to-graphite and salt-to-vessel paths update their fluid film. Solid wall "
+            "resistance remains in series throughout."
+        ),
+        Paragraph(
+            "Fouling, tube-leak penalties, and sink availability are applied after the resistance network "
+            "is assembled. This replaces empirical powers of flow fraction in the exchanger conductance. "
+            "At high film coefficients the wall still imposes a finite conductance. At low flow the "
+            "laminar and natural-convection terms determine the remaining fluid-side exchange."
+        ),
+        Figure(
+            caption="Conductance response to independent film changes. The example uses a 20 m2 area, a 10 mm wall, and a wall conductivity of 10 W/(m K). The wall sets the upper conductance.",
+            label="ch08_dynamic_conductance",
+            placeholder="Film and wall resistance conductance sensitivity",
+        ),
+        Paragraph(
+            "The regime history now exports primary, intermediate, and sink conductance. It also "
+            "exports all three film ratios and separates local and distributed primary pressure loss. "
+            "These fields let a reviewer relate a temperature response to the correlations used during "
+            "the same run. The paired thermal links retain equal and opposite heat flows in the network balance."
+        ),
+    )
+
+
+def _section_properties(out: Chapter) -> None:
+    temperature = _PROPERTY_TEMPERATURE_K
+    out.add(
+        Heading(2, "Thermophysical inputs"),
+        Paragraph(
+            f"The following FLiBe state is evaluated at {temperature:.0f} K. Each row is generated "
+            "from the same registry used by the thermal solver. The source and uncertainty columns "
+            "follow the underlying correlation record."
+        ),
+        tables.salt_properties("flibe", temperature, label="ch08_flibe_properties"),
+    )
+
+
+def _section_worked_example(out: Chapter) -> None:
+    basis = _basis()
+    loop = basis.primary_loop
+    out.add(
+        Heading(2, "Reference loop calculation"),
+        Paragraph(
+            f"The synthesized primary loop carries {loop.nominal_flow_kg_s:.1f} kg/s at the design "
+            f"point and uses a {loop.nominal_delta_t_c:.1f} K nominal temperature rise. The input "
+            "comes from the default scope and the loop sizing calculation. Pressure loss and heat "
+            "transfer use the geometric and material values listed earlier in this chapter."
+        ),
+        Equation(
+            r"\epsilon_E = \frac{Q_{\mathrm{in}}-Q_{\mathrm{out}}-\mathrm{d}U/\mathrm{d}t}{\max(|Q_{\mathrm{in}}|,1\,\mathrm{W})}",
+            label="ch08_imbalance",
+            where=[
+                (r"\epsilon_E", "dimensionless energy balance residual"),
+                (r"Q_{\mathrm{in}}", "total heat input in W"),
+                (r"Q_{\mathrm{out}}", "total heat removal in W"),
+                (r"U", "stored thermal energy in J"),
+            ],
+        ),
+    )
+
+
+def _section_limits(out: Chapter) -> None:
+    out.add(
+        Heading(2, "Use of thermal results"),
+        Paragraph(
+            "The loop calculation provides a system response at modest computational cost. "
+            "The exported energy ledger gives a direct way to inspect conservation for each run. "
+            "Local hot spots and three-dimensional flow require a spatial model with its own "
+            "verification record."
+        ),
+    )

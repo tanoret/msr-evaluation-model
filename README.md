@@ -34,7 +34,7 @@ The project now includes:
   - control loops and protective trips
   - operating modes, startup sequence, and shutdown sequence
 - Produces conceptual **SVG PFD** and **SVG P&ID** artifacts
-- Adds interactive **parametric CAD-style** 2D and 3D plant views driven by the Step 1 scope
+- Adds an interactive **parametric CAD workspace** with solid geometry, sections, nozzle inspection, layout controls, and STEP/STL downloads driven by the Step 1 scope. See [CAD workspace](docs/CAD_WORKSPACE.md).
 - Adds interface, instrumentation, materials, and control-network visual analytics
 - Exports a full design bundle with JSON, YAML, Markdown, CSV, and SVG outputs
 

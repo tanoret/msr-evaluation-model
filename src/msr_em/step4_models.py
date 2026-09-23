@@ -215,6 +215,7 @@ class HydraulicLoopSpec(StrictBaseModel):
     nominal_flow_kg_s: float
     nominal_delta_t_c: float
     nominal_pressure_drop_bar: float
+    local_loss_coefficient: float = Field(default=2.5, ge=0.0)
     active: bool = True
     has_pump: bool = True
 

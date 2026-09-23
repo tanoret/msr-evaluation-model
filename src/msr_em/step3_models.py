@@ -111,6 +111,8 @@ class DepletionConfig(StrictBaseModel):
 
 class KineticsConfig(StrictBaseModel):
     delayed_groups: int = 6
+    time_integrator: Literal["backward_euler", "bdf2"] = "bdf2"
+    transport_cells_per_region: int = Field(default=2, ge=1, le=16)
     time_step_min_s: float = 0.01
     time_step_max_s: float = 1.0
     branch_refresh_threshold_pcm: float = 250.0
@@ -118,8 +120,8 @@ class KineticsConfig(StrictBaseModel):
     @field_validator("delayed_groups")
     @classmethod
     def _valid_groups(cls, value: int) -> int:
-        if value not in {1, 2, 3, 6, 8}:
-            raise ValueError("delayed_groups must be one of {1, 2, 3, 6, 8}.")
+        if value not in {1, 2, 3, 6}:
+            raise ValueError("delayed_groups must be one of {1, 2, 3, 6}.")
         return value
 
     @field_validator("time_step_min_s", "time_step_max_s", "branch_refresh_threshold_pcm")
@@ -204,6 +206,7 @@ class Step3Config(StrictBaseModel):
 
 class RegionSpec(StrictBaseModel):
     region_id: str
+    parent_region_id: str | None = None
     label: str
     salt_volume_m3: float
     residence_time_s: float
@@ -253,6 +256,7 @@ class Step3DesignBasis(StrictBaseModel):
     density_kg_m3: float
     feedback: FeedbackCoefficients
     kinetics: KineticsBasis
+    precursor_cells: list[RegionSpec] = Field(default_factory=list)
     regions: list[RegionSpec]
     notes: list[str] = Field(default_factory=list)
 

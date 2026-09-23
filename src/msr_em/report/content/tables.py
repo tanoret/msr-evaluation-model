@@ -143,7 +143,7 @@ def tabulation_temperatures(name: str, *, solid: bool = False, count: int = 3) -
     if count == 1 or first >= last:
         return (round((first + last) / 20) * 10,)
     step = (last - first) / (count - 1)
-    return tuple(first + round(step * index / 10) * 10 for index in range(count - 1)) + (last,)
+    return (*tuple(first + round(step * index / 10) * 10 for index in range(count - 1)), last)
 
 
 def salt_properties(name: str, temperature_k: float, *, label: str | None = None) -> Table:
@@ -283,7 +283,7 @@ def salt_uncertainty_bands(*, names: Iterable[str] | None = None, label: str = "
         [Cell("Confidence class recorded for the salt")]
         + [Cell(states[name].confidence.replace("_", " "), align="center") for name in wanted]
     )
-    # The recorded method is an identifier with underscores and no spaces, and `_shorten` cuts at a word
+    # The recorded method is an identifier with underscores and no spaces, and shorten cuts at a word
     # boundary, so the underscores are turned into spaces before the column is trimmed to its width.
     rows.append(
         [Cell("Method recorded for the density band")]
@@ -313,11 +313,11 @@ def salt_uncertainty_bands(*, names: Iterable[str] | None = None, label: str = "
 # Sensitivity inputs
 # --------------------------------------------------------------------------- #
 
-#: The sensitivity drivers in :mod:`msr_em.sensitivity`, mapped to the phrase used for each in a caption.
+#: The sensitivity drivers in :mod:sensitivity analysis, mapped to the phrase used for each in a caption.
 _SENSITIVITY_DRIVERS: dict[str, str] = {
-    "simulation": "the Simulation Lab supervisory-control model, driven by `run_simulation_sensitivity`",
-    "step3": "the Step 3 neutronics and kinetics transient, driven by `run_step3_sensitivity`",
-    "step4": "the Step 4 thermal-hydraulics network, driven by `run_step4_sensitivity`",
+    "simulation": "the Simulation Lab supervisory-control model, driven by run simulation sensitivity",
+    "step3": "the Step 3 neutronics and kinetics transient, driven by run step3 sensitivity",
+    "step4": "the Step 4 thermal-hydraulics network, driven by run step4 sensitivity",
 }
 
 
@@ -326,7 +326,7 @@ def uncertain_parameter_set(driver: str, *, label: str | None = None) -> Table:
 
     The input set of a sensitivity study is the study's most important assumption, and it is the one a
     reader is least able to reconstruct from a plot. Each of the three drivers in
-    :mod:`msr_em.sensitivity` defines its own set in code, as a list of ``UncertainParam``, and this
+    :mod:sensitivity analysis defines its own set in code, as a list of ``UncertainParam``, and this
     table is that list. A parameter the driver cannot reach therefore cannot appear here, and a
     parameter it can reach cannot be left out.
 
@@ -340,7 +340,7 @@ def uncertain_parameter_set(driver: str, *, label: str | None = None) -> Table:
     params = _uncertain_params(driver)
     rows = [
         [
-            Cell(f"`{item.name}`"),
+            Cell(f"{item.name}"),
             Cell(_significant(item.nominal, 4), align="center"),
             Cell(_significant(item.lower, 4), align="center"),
             Cell(_significant(item.upper, 4), align="center"),
@@ -354,14 +354,14 @@ def uncertain_parameter_set(driver: str, *, label: str | None = None) -> Table:
             f"Parameters that can be perturbed in a sensitivity sweep of {_SENSITIVITY_DRIVERS[driver]}, "
             "with the nominal value taken from the default design and the two endpoints of the sampling "
             "interval. The endpoints are named as the code names them. Where the nominal value is "
-            "negative, the field called `lower` holds the algebraically greater endpoint, which is a "
-            "naming defect in `msr_em.sensitivity` rather than an inverted sampling range."
+            "negative, the field called lower holds the algebraically greater endpoint, which is a "
+            "naming defect in sensitivity analysis rather than an inverted sampling range."
         ),
         header=[
             Cell("Field"),
             Cell("Nominal", align="center"),
-            Cell("`lower`", align="center"),
-            Cell("`upper`", align="center"),
+            Cell("lower", align="center"),
+            Cell("upper", align="center"),
             Cell("Unit", align="center"),
             Cell("Stated basis for the range"),
         ],
@@ -374,7 +374,7 @@ def uncertain_parameter_set(driver: str, *, label: str | None = None) -> Table:
 def _uncertain_params(driver: str) -> list[Any]:
     """The ``UncertainParam`` list for one driver, built from the default scope.
 
-    Imported inside the function on purpose. :mod:`msr_em.sensitivity` imports Plotly at module scope,
+    Imported inside the function on purpose. :mod:sensitivity analysis imports Plotly at module scope,
     and Plotly is an optional dependency of this package. Importing it at the top of this module would
     make the whole report unbuildable from a core install.
 
@@ -459,7 +459,7 @@ def scenario_catalogue(*, categories: Iterable[str] | None = None, label: str = 
         frequency = "not assigned" if spec.frequency_per_year is None else _significant(spec.frequency_per_year, 2)
         rows.append(
             [
-                Cell(f"`{spec.scenario_id}`"),
+                Cell(f"{spec.scenario_id}"),
                 Cell(spec.label),
                 Cell(spec.category.upper().replace("_", " "), align="center"),
                 Cell(", ".join(sorted(spec.engines)), align="center"),
@@ -468,9 +468,7 @@ def scenario_catalogue(*, categories: Iterable[str] | None = None, label: str = 
         )
     return Table(
         caption=(
-            "Transient scenarios defined in the scenario registry, with the analysis engine each one "
-            "drives and the initiating event frequency where one has been assigned. A frequency reported "
-            "as not assigned means no cited value has been entered, not that the frequency is zero."
+            "Transient scenarios, the physical formulations used to evaluate them, and the initiating-event frequency when a cited value has been assigned."
         ),
         header=[
             Cell("Identifier"),
@@ -572,18 +570,18 @@ def frequency_bands(*, label: str = "frequency_bands") -> Table:
 #: builder copies into it. The keys are checked against a live graph rather than trusted, so a rename in
 #: ``topology.TopologyBuilder.build`` fails the table instead of silently producing a stale row.
 _NODE_ATTRIBUTES: tuple[tuple[str, str, str], ...] = (
-    ("component", "the whole `ComponentSpec`, so a traversal never has to look anything up", "(the object itself)"),
-    ("kind", "equipment class, which is what the primary loop search filters on", "`kind`"),
-    ("system", "owning system, which is what a system boundary crossing is defined against", "`system_id`"),
-    ("zone", "physical zone, carried for layout and for shielding arguments", "`zone`"),
+    ("component", "the whole component specification, so a traversal never has to look anything up", "(the object itself)"),
+    ("kind", "equipment class, which is what the primary loop search filters on", "kind"),
+    ("system", "owning system, which is what a system boundary crossing is defined against", "system id"),
+    ("zone", "physical zone, carried for layout and for shielding arguments", "zone"),
 )
 
-#: Edge attribute keys, same contract as :data:`_NODE_ATTRIBUTES`.
+#: Edge attribute keys, same contract as :data:NODE ATTRIBUTES.
 _EDGE_ATTRIBUTES: tuple[tuple[str, str, str], ...] = (
-    ("interface", "the whole `InterfaceSpec`", "(the object itself)"),
-    ("medium", "what flows along the edge", "`medium`"),
-    ("role", "the function the connection performs", "`role`"),
-    ("radioactivity_class", "contamination class, used by the functional containment argument", "`radioactivity_class`"),
+    ("interface", "the whole interface specification", "(the object itself)"),
+    ("medium", "what flows along the edge", "medium"),
+    ("role", "the function the connection performs", "role"),
+    ("radioactivity_class", "contamination class, used by the functional containment argument", "radioactivity class"),
 )
 
 
@@ -621,11 +619,11 @@ def topology_graph_attributes(*, label: str = "topology_graph_attributes") -> Ta
     for key, meaning, origin in _NODE_ATTRIBUTES:
         if key not in node_data:
             raise KeyError(f"node attribute {key!r} is no longer written by TopologyBuilder.build")
-        rows.append([Cell("Node", align="center"), Cell(f"`{key}`"), Cell(origin), Cell(meaning)])
+        rows.append([Cell("Node", align="center"), Cell(f"{key}"), Cell(origin), Cell(meaning)])
     for key, meaning, origin in _EDGE_ATTRIBUTES:
         if key not in edge_data:
             raise KeyError(f"edge attribute {key!r} is no longer written by TopologyBuilder.build")
-        rows.append([Cell("Edge", align="center"), Cell(f"`{key}`"), Cell(origin), Cell(meaning)])
+        rows.append([Cell("Edge", align="center"), Cell(f"{key}"), Cell(origin), Cell(meaning)])
     return Table(
         caption=(
             "Attributes carried by every node and every edge of the plant topology graph. The node key is "
@@ -658,8 +656,8 @@ def primary_loop_membership(*, label: str = "primary_loop_membership") -> Table:
     systems = sorted(PRIMARY_LOOP_SYSTEMS)
     rows: list[list[Cell]] = []
     for index in range(max(len(kinds), len(systems))):
-        kind = f"`{kinds[index]}`" if index < len(kinds) else ""
-        system = f"`{systems[index]}`" if index < len(systems) else ""
+        kind = f"{kinds[index]}" if index < len(kinds) else ""
+        system = f"{systems[index]}" if index < len(systems) else ""
         rows.append([Cell(kind), Cell(system)])
     return Table(
         caption=(
@@ -667,9 +665,9 @@ def primary_loop_membership(*, label: str = "primary_loop_membership") -> Table:
             "loop membership. A component enters the induced subgraph that the loop search runs on only if "
             "its kind appears in the left column and its system identifier appears in the right column. "
             "The conjunction is what keeps an intermediate heat exchanger, which shares the "
-            "`heat_exchanger` kind, out of the primary loop."
+            "heat exchanger kind, out of the primary loop."
         ),
-        header=[Cell("`PRIMARY_LOOP_KINDS`"), Cell("`PRIMARY_LOOP_SYSTEMS`")],
+        header=[Cell("PRIMARY LOOP KINDS"), Cell("PRIMARY LOOP SYSTEMS")],
         rows=rows,
         label=label,
         column_widths=[4680, 4680],
@@ -745,30 +743,30 @@ def cad_primitives(*, segments: int = 32, label: str = "cad_primitives") -> Tabl
     from msr_em.cad import annular_cylinder, box, cone, cylinder, elliptical_head, frustum, sphere, torus
 
     cases: tuple[tuple[str, str, Any, float], ...] = (
-        ("`cylinder`", "r = 1 m, h = 2 m", cylinder(radius=1.0, height=2.0, segments=segments), math.pi * 2.0),
+        ("cylinder", "r = 1 m, h = 2 m", cylinder(radius=1.0, height=2.0, segments=segments), math.pi * 2.0),
         (
-            "`annular_cylinder`",
+            "annular cylinder",
             "r = 0.8 to 1 m, h = 2 m",
             annular_cylinder(r_inner=0.8, r_outer=1.0, height=2.0, segments=segments),
             math.pi * (1.0 - 0.64) * 2.0,
         ),
-        ("`box`", "2 m by 1 m by 0.5 m", box(length=2.0, width=1.0, height=0.5), 1.0),
-        ("`sphere`", "r = 1 m", sphere(radius=1.0, segments=segments), 4.0 / 3.0 * math.pi),
+        ("box", "2 m by 1 m by 0.5 m", box(length=2.0, width=1.0, height=0.5), 1.0),
+        ("sphere", "r = 1 m", sphere(radius=1.0, segments=segments), 4.0 / 3.0 * math.pi),
         (
-            "`frustum`",
+            "frustum",
             "r = 1 to 0.5 m, h = 2 m",
             frustum(r_bottom=1.0, r_top=0.5, height=2.0, segments=segments),
             math.pi * 2.0 / 3.0 * (1.0 + 0.5 + 0.25),
         ),
-        ("`cone`", "r = 1 m, h = 2 m", cone(radius=1.0, height=2.0, segments=segments), math.pi * 2.0 / 3.0),
+        ("cone", "r = 1 m, h = 2 m", cone(radius=1.0, height=2.0, segments=segments), math.pi * 2.0 / 3.0),
         (
-            "`torus`",
+            "torus",
             "R = 2 m, r = 0.3 m",
             torus(major_radius=2.0, minor_radius=0.3, segments_major=segments, segments_minor=segments),
             2.0 * math.pi**2 * 2.0 * 0.09,
         ),
         (
-            "`elliptical_head`",
+            "elliptical head",
             "r = 1 m, h = 0.5 m",
             elliptical_head(radius=1.0, height=0.5, segments=segments),
             2.0 / 3.0 * math.pi * 0.5,
@@ -884,7 +882,7 @@ def sizing_assumptions(*, label: str = "sizing_assumptions") -> Table:
             rows.append(
                 [
                     Cell(group if index == 0 else ""),
-                    Cell(f"`{field_name}`"),
+                    Cell(f"{field_name}"),
                     Cell(_significant(float(value), 4), align="center"),
                     Cell(unit, align="center"),
                 ]

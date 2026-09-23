@@ -526,12 +526,15 @@ def make_system_network(package: PlantDesignPackage) -> go.Figure:
         if src and dst and src != dst:
             by_system[src].add(dst)
             by_system[dst].add(src)
-    systems = sorted({system.system_id: system for system in package.systems}.values(), key=lambda item: item.system_id)
+    # Older/imported packages may contain component systems absent from their
+    # system declarations. Keep those nodes visible instead of dropping edges.
+    declared = {system.system_id: system for system in package.systems}
+    systems = sorted(set(declared) | set(tag_to_system.values()))
     radius = 1.0
     coords: dict[str, tuple[float, float]] = {}
     for idx, system in enumerate(systems):
         theta = 2 * math.pi * idx / max(1, len(systems))
-        coords[system.system_id] = (radius * math.cos(theta), radius * math.sin(theta))
+        coords[system] = (radius * math.cos(theta), radius * math.sin(theta))
     fig = go.Figure()
     for source, targets in by_system.items():
         for target in sorted(targets):
@@ -543,16 +546,19 @@ def make_system_network(package: PlantDesignPackage) -> go.Figure:
                 go.Scatter(x=[x0, x1], y=[y0, y1], mode="lines", line={"color": "#cbd5e1", "width": 2}, hoverinfo="skip", showlegend=False)
             )
     for system in systems:
-        x, y = coords[system.system_id]
+        x, y = coords[system]
+        record = declared.get(system)
+        name = record.name if record else system.replace("_", " ").title()
+        description = f"{record.category}<br>{record.description}" if record else "Component system; declaration missing from imported package"
         fig.add_trace(
             go.Scatter(
                 x=[x],
                 y=[y],
                 mode="markers+text",
-                text=[system.name],
+                text=[name],
                 textposition="top center",
-                marker={"size": 36, "color": _system_color(system.system_id), "line": {"color": "white", "width": 1}},
-                hovertemplate=f"<b>{system.name}</b><br>{system.category}<br>{system.description}<extra></extra>",
+                marker={"size": 36, "color": _system_color(system), "line": {"color": "white", "width": 1}},
+                hovertemplate=f"<b>{name}</b><br>{description}<extra></extra>",
                 showlegend=False,
             )
         )

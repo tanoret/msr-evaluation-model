@@ -40,7 +40,7 @@ identifiers are not auto-detected as upright. A heuristic cannot distinguish ``\
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from xml.sax.saxutils import escape
 
 __all__ = [
@@ -324,7 +324,29 @@ class _Row(_Node):
     children: list[_Node] = field(default_factory=list)
 
     def render(self, ctx: _Context) -> str:
-        return "".join(child.render(ctx) for child in self.children)
+        children = list(self.children)
+        # An OMML n-ary object owns its operand. An empty m:e followed by sibling
+        # factors produces a visible empty-argument square in office renderers.
+        for index in range(len(children) - 1, -1, -1):
+            child = children[index]
+            if isinstance(child, _Nary) and isinstance(child.body, _Row) and not child.body.children:
+                end = index + 1
+                while end < len(children):
+                    following = children[end]
+                    if isinstance(following, _Text) and following.text in ("+", "-", "=", ",", ";", "<", ">", "≤", "≥", "≈"):
+                        break
+                    end += 1
+                operand = children[index + 1:end]
+                children[index] = replace(child, body=_Row(operand) if operand else _Text("\u00a0", upright=True))
+                del children[index + 1:end]
+        merged: list[_Node] = []
+        for child in children:
+            if (merged and isinstance(child, _Text) and isinstance(merged[-1], _Text)
+                    and (child.upright, child.bold) == (merged[-1].upright, merged[-1].bold)):
+                merged[-1] = replace(child, text=merged[-1].text + child.text)
+            else:
+                merged.append(child)
+        return "".join(child.render(ctx) for child in merged)
 
 
 @dataclass(slots=True)
@@ -370,7 +392,9 @@ class _Script(_Node):
     sup: _Node | None = None
 
     def render(self, ctx: _Context) -> str:
-        base = self.base.render(ctx) or _Text("").render(ctx)
+        # Word strips zero-width spaces on save. A nonbreaking space preserves
+        # an intentionally blank script base across Word and LibreOffice.
+        base = self.base.render(ctx) or _Text("\u00a0", upright=True).render(ctx)
         if self.sub is not None and self.sup is not None:
             return (
                 f"<m:sSubSup><m:sSubSupPr>{ctx.ctrl_pr()}</m:sSubSupPr>"
@@ -393,7 +417,7 @@ class _PreScript(_Node):
     sup: _Node | None = None
 
     def render(self, ctx: _Context) -> str:
-        empty = _Row([])
+        empty = _Text("\u00a0", upright=True)
         sub = (self.sub or empty).render(ctx)
         sup = (self.sup or empty).render(ctx)
         return (
@@ -458,11 +482,20 @@ class _Delimited(_Node):
 @dataclass(slots=True)
 class _Matrix(_Node):
     rows: list[list[_Node]]
+    alignment: str = "center"
+    align_equations: bool = False
 
     def render(self, ctx: _Context) -> str:
         columns = max((len(row) for row in self.rows), default=1)
-        spec = f'<m:mcs><m:mc><m:mcPr><m:count m:val="{columns}"/><m:mcJc m:val="center"/></m:mcPr></m:mc></m:mcs>'
-        body = "".join("<m:mr>" + "".join(f"<m:e>{cell.render(ctx)}</m:e>" for cell in row) + "</m:mr>" for row in self.rows)
+        if self.align_equations:
+            column_specs = "".join(
+                f'<m:mc><m:mcPr><m:count m:val="1"/><m:mcJc m:val="{"right" if index % 2 == 0 else "left"}"/></m:mcPr></m:mc>'
+                for index in range(columns)
+            )
+            spec = f'<m:plcHide m:val="1"/><m:cGp m:val="0"/><m:mcs>{column_specs}</m:mcs>'
+        else:
+            spec = f'<m:mcs><m:mc><m:mcPr><m:count m:val="{columns}"/><m:mcJc m:val="{self.alignment}"/></m:mcPr></m:mc></m:mcs>'
+        body = "".join("<m:mr>" + "".join(f"<m:e>{cell.render(ctx) or _Text(chr(0x00a0), upright=True).render(ctx)}</m:e>" for cell in row) + "</m:mr>" for row in self.rows)
         return f"<m:m><m:mPr>{spec}{ctx.ctrl_pr()}</m:mPr>{body}</m:m>"
 
 
@@ -499,11 +532,13 @@ class _Bar(_Node):
 class _Function(_Node):
     name: str
     argument: _Node
+    subscript: _Node | None = None
+    superscript: _Node | None = None
 
     def render(self, ctx: _Context) -> str:
         return (
             f"<m:func><m:funcPr>{ctx.ctrl_pr()}</m:funcPr>"
-            f"<m:fName>{_Text(self.name, upright=True).render(ctx)}</m:fName>"
+            f"<m:fName>{_Script(_Text(self.name, upright=True), self.subscript, self.superscript).render(ctx)}</m:fName>"
             f"<m:e>{self.argument.render(ctx)}</m:e></m:func>"
         )
 
@@ -541,12 +576,11 @@ class _Group(_Node):
 class _Context:
     """Run properties threaded through rendering.
 
-    The template's equations carry ``Cambria Math`` at ``w:sz`` 20 (10 pt) with ``w:szCs`` 22, so
-    emitting the same values keeps a generated equation visually identical to a hand-typed one in the
-    same document.
+    Inline math uses 11 point Cambria Math. Display equations request 12 point.
+    Latin and complex-script sizes agree, so mixed expressions keep one scale.
     """
 
-    half_points: int = 20
+    half_points: int = 22
     complex_half_points: int = 22
 
     def run_pr(self) -> str:
@@ -558,12 +592,12 @@ class _Context:
     def ctrl_pr(self) -> str:
         """Control properties. Word uses these for the glyph of the structure itself."""
         return (
-            '<m:ctrlPr><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:i/>'
+            '<m:ctrlPr><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/>'
             f'<w:sz w:val="{self.half_points}"/><w:szCs w:val="{self.complex_half_points}"/></w:rPr></m:ctrlPr>'
         )
 
 
-def run_properties(half_points: int = 20, complex_half_points: int = 22) -> str:
+def run_properties(half_points: int = 22, complex_half_points: int = 22) -> str:
     """The ``w:rPr`` used inside math runs, exposed so surrounding prose can match it."""
     return _Context(half_points, complex_half_points).run_pr()
 
@@ -770,9 +804,21 @@ class _Parser:
         if name in ("underline", "underbar"):
             return _Bar(self._required_argument(), "bot")
         if name in _FUNCTIONS:
-            return _Function(name, self._function_argument())
+            subscript = superscript = None
+            while self._peek().kind in ("sub", "sup"):
+                kind = self._next().kind
+                value = self._parse_script_argument()
+                if kind == "sub":
+                    subscript = value
+                else:
+                    superscript = value
+            return _Function(name, self._function_argument(), subscript, superscript)
         if name in _LIMIT_OPERATORS:
-            return _LowerLimit(_Text(name, upright=True), _Row([]))
+            if self._peek().kind == "sub":
+                return _LowerLimit(_Text(name, upright=True), _Row([]))
+            if self._peek().kind in ("close", "eof", "amp", "newline"):
+                return _Text(name, upright=True)
+            return _Function(name, self._function_argument())
         if name in ("mathrm", "mathsf", "mathtt", "text", "textrm", "operatorname", "mbox"):
             return _Text(self._literal_argument(), upright=True)
         if name in ("mathbf", "textbf", "bm", "boldsymbol"):
@@ -858,9 +904,11 @@ class _Parser:
 
     def _function_argument(self) -> _Node:
         """``\\sin x`` takes the next atom; ``\\sin(x)`` takes the parenthesised group."""
+        while self._peek().kind == "command" and self._peek().value in _SPACING:
+            self._next()
         token = self._peek()
         if token.kind == "eof":
-            return _Row([])
+            return _Text("\u00a0", upright=True)
         if token.kind == "char" and token.value == "(":
             children: list[_Node] = []
             self._next()
@@ -882,8 +930,11 @@ class _Parser:
                 children.append(self._parse_atom())
             return _Delimited("(", ")", [_Row(children)])
         if token.kind in ("char", "command", "open"):
-            return self._parse_atom()
-        return _Row([])
+            nodes = [self._parse_atom()]
+            while self._peek().kind in ("sub", "sup"):
+                self._attach_script(nodes)
+            return nodes[0]
+        return _Text("\u00a0", upright=True)
 
     def _delimited(self) -> _Node:
         opening = self._delimiter_token()
@@ -932,9 +983,13 @@ class _Parser:
                 return _Delimited(opening, closing, [matrix])
             return matrix
         if name == "cases":
-            return _Delimited("{", "", [_Matrix(rows)])
-        if name in ("aligned", "align", "align*", "gather", "gathered", "split"):
-            return _EquationArray([_Row(cells) if len(cells) != 1 else cells[0] for cells in rows])
+            return _Delimited("{", "", [_Matrix(rows, alignment="left")])
+        if name in ("aligned", "align", "align*", "split"):
+            # Explicit right/left columns preserve alignment in both Word and
+            # LibreOffice. Literal ampersands in eqArr render as text in the latter.
+            return _Matrix(rows, align_equations=True)
+        if name in ("gather", "gathered"):
+            return _EquationArray([_Row(cells) for cells in rows])
         if name == "array":
             # Column specification is accepted and ignored; OMML has no per-column alignment here.
             return _Matrix(rows)
@@ -967,6 +1022,9 @@ class _Parser:
                 continue
             if token.kind == "newline":
                 self._next()
+                # LaTeX row spacing is layout metadata, not mathematical text.
+                if self._peek().kind == "char" and self._peek().value == "[":
+                    self._optional_bracket_argument()
                 close_cell()
                 rows.append(list(current))
                 current.clear()
@@ -986,18 +1044,17 @@ class _Parser:
 # --------------------------------------------------------------------------- #
 
 
-def latex_to_omml(latex: str, *, half_points: int = 20, display: bool = False) -> str:
+def latex_to_omml(latex: str, *, half_points: int = 22, display: bool = False) -> str:
     """Compile ``latex`` to an ``m:oMath`` element.
 
     :param latex: source in the accepted subset.
-    :param half_points: font size in half-points, matching ``w:sz``. The template uses 20 (10 pt).
-    :param display: wrap in ``m:oMathPara`` so Word centres it as a display equation. The template
-        instead relies on the ``Equation`` paragraph style and a tab, so this defaults off.
+    :param half_points: font size in half-points, matching ``w:sz`` and ``w:szCs``.
+    :param display: wrap in ``m:oMathPara`` for full-size display math. Inline math defaults off.
     :raises OmmlError: if the source cannot be compiled. Never returns partial output.
     """
     if not latex or not latex.strip():
         raise OmmlError("empty equation source")
-    context = _Context(half_points=half_points, complex_half_points=half_points + 2)
+    context = _Context(half_points=half_points, complex_half_points=half_points)
     body = _Parser(latex).parse().render(context)
     if not body:
         raise OmmlError(f"{latex!r} compiled to no content")

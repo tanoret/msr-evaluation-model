@@ -2,7 +2,7 @@
 
 The worked study in this chapter is run when the chapter is built, not transcribed. Every ranked index,
 every time slice, and every sample-size comparison comes from
-:func:`msr_em.sensitivity.run_simulation_sensitivity` called on the default design, so the numbers in the
+:func:run simulation sensitivity called on the default design, so the numbers in the
 report and the numbers the platform produces cannot differ. The cost is about fifteen seconds of build
 time, which buys a worked example that cannot go stale.
 """
@@ -12,8 +12,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
-from msr_em.report.content import tables
-from msr_em.report.document import Chapter, Equation, Figure, Heading, Paragraph, Table, bullets
+from msr_em.report.document import Chapter, Heading, Paragraph, Table
 from msr_em.report.ooxml import Cell
 
 __all__ = ["chapter"]
@@ -38,7 +37,7 @@ _SLICES: tuple[float, ...] = (0.0, 300.0, 900.0, 1800.0, 3600.0)
 def _study() -> dict[str, Any]:
     """Run the worked sensitivity study on the default design and hold everything the chapter quotes.
 
-    Imported inside the function because :mod:`msr_em.sensitivity` imports Plotly at module scope and
+    Imported inside the function because :mod:sensitivity analysis imports Plotly at module scope and
     Plotly is an optional dependency of the package. A core install must still be able to build the
     report.
 
@@ -112,9 +111,9 @@ def _output_columns() -> dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]]
 
     out: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {}
     for key, frame_name, frame in (
-        ("simulation", "`simulate_case` frame", supervisory),
-        ("step3", "`transient_history`", step3.transient_history),
-        ("step4", "`thermal_history`", step4.thermal_history),
+        ("simulation", "simulate case frame", supervisory),
+        ("step3", "transient history", step3.transient_history),
+        ("step4", "thermal history", step4.thermal_history),
     ):
         numeric: list[str] = []
         other: list[str] = []
@@ -161,44 +160,20 @@ def chapter() -> Chapter:
     out = Chapter("SENSITIVITY AND UNCERTAINTY ANALYSIS")
     out.add(
         Paragraph(
-            "A sensitivity number reported without its method is not an engineering result. It is a "
-            "ranking of parameter names with a decimal attached, and a reader has no way to tell whether "
-            "it came from a derivative, from a regression on a sample, or from a difference between two "
-            "runs. The three answer different questions, they can disagree about which parameter matters "
-            "most, and the disagreement is not a numerical detail. This chapter therefore states the "
-            "method before it states any number, and it states what the code actually does rather than "
-            "what a sensitivity chapter conventionally describes."
+            "This chapter defines the sensitivity method and then presents the worked comparison. The measure is based on standardized regression over declared input intervals. Its interpretation depends on the response quantity, sampling design, interval widths, and quality of the regression representation."
         ),
         Paragraph(
-            "The short statement of what the platform implements is this. The module "
-            "`msr_em.sensitivity` does not compute a derivative. It draws a Latin hypercube sample over "
-            "declared intervals on a fixed list of input parameters, re-runs the analysis engine once per "
-            "sample, fits a linear regression of the standardised response on the standardised inputs at "
-            "every time step, squares the regression coefficients, and normalises the squares to sum to "
-            "one. The result is a time-resolved variance budget. It is a global measure over the declared "
-            "intervals, not a local derivative, and the chapter is organised around that distinction "
-            "because the interpretation of every table here depends on it."
+            "The sensitivity study draws a Latin hypercube sample over declared input intervals. The physical calculation is repeated for each sample. At each reported time, a linear regression relates standardized response to standardized inputs. Squared regression coefficients are normalized to form a time-dependent importance budget. The result describes variation over the specified intervals and depends on their widths and sampling assumptions."
         ),
         Paragraph(
-            "Two further statements belong at the front, because they bound what follows. First, the "
-            "property uncertainty the platform carries is never propagated into an engine result. Every "
-            "property value that leaves `msr_em.properties` has a standard deviation attached, and no "
-            "engine consumes it. The sensitivity module perturbs engine configuration parameters instead, "
-            "over intervals defined in its own source and unconnected to the property registry. Second, "
-            "there is no test anywhere in the suite that exercises the sensitivity module, and the "
-            "capability matrix records it as unvalidated on that basis. Both statements are developed at "
-            "length below. Neither is a criticism of the method; both are limits on what a number "
-            "produced by the method can be used for."
+            "The sensitivity inputs are selected model and configuration parameters. Their intervals are stated for the study. Property standard deviations are recorded with the material data but are not automatically sampled in this calculation. A probabilistic interpretation therefore requires an explicit link between the selected intervals and the uncertainty model."
         ),
     )
 
     out.add(
         Heading(2, "Why a fast model is swept and a slow model is not"),
         Paragraph(
-            "The argument for a reduced-order platform is not that a reduced-order answer is better than a "
-            "high-fidelity one. It plainly is not. The argument is that a model which runs in a second can "
-            "be run a thousand times, and a model which runs overnight cannot. That difference is not one "
-            "of degree. It changes the class of question the model can answer."
+            "The reduced models permit repeated evaluation across a sampled design space. A common set of equations and numerical controls is used for each sample. The resulting ensemble identifies which prescribed variations contribute most strongly to the selected response over time."
         ),
         Paragraph(
             "A model that is run once answers a question about a design point. Given this power, this "
@@ -269,7 +244,7 @@ def _ranking_table() -> Table:
         rows.append(
             [
                 Cell(str(position), align="center"),
-                Cell(f"`{item.name}`"),
+                Cell(f"{item.name}"),
                 Cell(_percent(value), align="center"),
                 Cell(_percent(float(series.min())), align="center"),
                 Cell(_percent(float(series.max())), align="center"),
@@ -289,8 +264,8 @@ def _ranking_table() -> Table:
     return Table(
         caption=(
             f"Worked sensitivity study for the default {int(_study()['config'].duration_s)} s "
-            f"`{_study()['config'].scenario}` case, ranked by the time-averaged normalised SRC squared "
-            f"index for the `{_QOI}` response at N = {_BASE[0]} Latin hypercube samples and seed "
+            f"{_study()['config'].scenario} case, ranked by the time-averaged normalised SRC squared "
+            f"index for the {_QOI} response at N = {_BASE[0]} Latin hypercube samples and seed "
             f"{_BASE[1]}. The minimum and maximum columns are over the {len(frame)} time steps of the run, "
             "so a parameter with a small mean and a large maximum matters briefly rather than not at all. "
             "The indices sum to unity by construction and not as a result of the calculation."
@@ -330,7 +305,7 @@ def _time_slice_table() -> Table:
             "demand is ramping is not the parameter that dominates it once the loop has settled. A single "
             "ranked bar chart is a time average over this table and hides the change."
         ),
-        header=[Cell("Time (s)", align="center")] + [Cell(f"`{item.name}`", align="center") for item in order],
+        header=[Cell("Time (s)", align="center")] + [Cell(f"{item.name}", align="center") for item in order],
         rows=rows,
         label="ch10_time_slices",
         column_widths=[9360 - width * len(order)] + [width] * len(order),
@@ -359,8 +334,7 @@ def _convergence_table() -> Table:
             "interval and offers no convergence check, so this table was assembled by calling the driver "
             "four times."
         ),
-        header=[Cell("N", align="center"), Cell("Seed", align="center")]
-        + [Cell(f"`{item.name}`", align="center") for item in order],
+        header=[Cell("N", align="center"), Cell("Seed", align="center")] + [Cell(f"{item.name}", align="center") for item in order],
         rows=rows,
         label="ch10_convergence",
         column_widths=[800, 800 + 9360 - 1600 - width * len(order)] + [width] * len(order),
@@ -416,8 +390,8 @@ def _output_table() -> Table:
                 Cell(name),
                 Cell(frame_name),
                 Cell(f"{len(numeric)}", align="center"),
-                Cell(", ".join(f"`{column}`" for column in numeric)),
-                Cell(", ".join(f"`{column}`" for column in other) or "none"),
+                Cell(", ".join(f"{column}" for column in numeric)),
+                Cell(", ".join(f"{column}" for column in other) or "none"),
             ]
         )
     return Table(

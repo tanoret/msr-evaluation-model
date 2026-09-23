@@ -42,7 +42,7 @@ from pathlib import Path
 
 from msr_em.report import bibliography, package
 from msr_em.report.content import frontmatter
-from msr_em.report.document import Appendix, Chapter, Report
+from msr_em.report.document import Appendix, Chapter, Figure, Report
 
 __all__ = ["ReportError", "build_report", "default_template", "write"]
 
@@ -54,7 +54,7 @@ class ReportError(RuntimeError):
 #: The report's identifier and cover-page fields. The identifier is the one the milestone is filed
 #: under; the placeholder form is deliberate and is replaced when the number is issued.
 TITLE = "A Multiphysics Engineering and Modeling Platform for Molten Salt Reactor Design and Safety Analysis"
-IDENTIFIER = "INL/RPT-26-XXXXX"
+IDENTIFIER = "Draft technical report"
 AUTHORS = "Mauricio E. Tano"
 MONTH = "September 2026"
 
@@ -126,6 +126,9 @@ def build_report() -> Report:
     report.chapters.append(frontmatter.references_chapter())
     for build in _appendix_builders():
         report.appendices.append(build())
+    from msr_em.report.content.terminology import apply_scientific_labels
+
+    apply_scientific_labels(report)
     return report
 
 
@@ -196,6 +199,22 @@ def write(
         )
 
     body, appendix_bodies = report.render_parts()
+    from msr_em.report import ooxml
+
+    generated_front_matter = "".join(block.render({}) for block in report.front_matter)
+    title_reference = ooxml.title_reference()
+    if not body.startswith(title_reference + generated_front_matter):
+        raise ReportError("rendered report does not start with its front matter")
+    body = title_reference + body[len(title_reference + generated_front_matter) :]
+    from msr_em.report.figures import build_images
+
+    images = build_images(report, asset_directory=destination.parent / "figures")
+    figure_assets = [
+        (block.label, block.placeholder, images[block.label])
+        for chapter in report.chapters
+        for block in chapter.blocks
+        if isinstance(block, Figure) and block.label is not None
+    ]
     written = package.write_report(
         template=template,
         destination=destination,
@@ -211,11 +230,13 @@ def write(
         ),
         appendices=appendix_bodies,
         appendix_letters=report.appendix_letters(),
+        figures=figure_assets,
         front_matter={
             "Title": TITLE,
             "Job_number": IDENTIFIER,
             "Date": MONTH,
             "Author": AUTHORS,
         },
+        generated_front_matter=generated_front_matter,
     )
     return written, report.statistics()

@@ -13,6 +13,7 @@ from scipy.optimize import minimize_scalar
 from msr_scope_v1 import ScopeV1
 
 from .models import PlantDesignPackage
+from .numerics.precursor import bdf_coefficients, solve_precursor_blocks
 from .scenarios import REGISTRY
 from .step3_models import (
     RUNTIME_PRESETS,
@@ -71,6 +72,9 @@ class _TransientState:
     #: Accumulated power error for the rod controller's integral term, in rod-stroke fraction.
     #: Proportional-only control left a droop of 20 percentage points at an 80 % demand.
     rod_control_integral: float = 0.0
+    previous_kinetics: np.ndarray | None = None
+    previous_kinetics_dt: float | None = None
+    kinetics_fallbacks: int = 0
 
 
 def scenario_labels() -> list[str]:
@@ -106,6 +110,7 @@ def build_step3_default_config(scope: ScopeV1, mode: str = "engineering") -> Ste
             "active_batches": int(preset["active_batches"]),
             "checkpoint_resolve": str(preset["checkpoint_resolve"]),
         },
+        kinetics={"transport_cells_per_region": {"exploratory": 1, "engineering": 2, "review": 4, "custom": 2}[mode]},
         chemistry={
             "offgas_model": offgas_model,
             "precipitation_model": precipitation_model,
@@ -145,7 +150,7 @@ def _condense(beta: np.ndarray, lambdas: np.ndarray, groups: int) -> tuple[np.nd
     if groups == len(beta):
         return beta.copy(), lambdas.copy()
     if groups == 1:
-        return np.array([beta.sum()]), np.array([(beta * lambdas).sum() / beta.sum()])
+        return np.array([beta.sum()]), np.array([beta.sum() / (beta / lambdas).sum()])
     edges = np.linspace(0, len(beta), groups + 1).astype(int)
     beta_out: list[float] = []
     lambda_out: list[float] = []
@@ -153,10 +158,39 @@ def _condense(beta: np.ndarray, lambdas: np.ndarray, groups: int) -> tuple[np.nd
         chunk_beta = beta[a:b].sum()
         if chunk_beta <= 0:
             continue
-        chunk_lambda = float((beta[a:b] * lambdas[a:b]).sum() / chunk_beta)
+        chunk_lambda = float(chunk_beta / (beta[a:b] / lambdas[a:b]).sum())
         beta_out.append(float(chunk_beta))
         lambda_out.append(chunk_lambda)
     return np.array(beta_out), np.array(lambda_out)
+
+
+def refine_precursor_regions(regions: Sequence[RegionSpec], cells_per_region: int) -> list[RegionSpec]:
+    """Conservative equal-volume cells; summed volume and transit time are unchanged."""
+    if not 1 <= cells_per_region <= 16:
+        raise ValueError("cells_per_region must be between 1 and 16")
+    cells = []
+    for region in regions:
+        count = 1 if region.region_id == "drain_tank" else cells_per_region
+        for index in range(count):
+            cells.append(
+                region.model_copy(
+                    update={
+                        "region_id": region.region_id if count == 1 else f"{region.region_id}_cell_{index + 1}",
+                        "parent_region_id": region.region_id,
+                        "label": region.label if count == 1 else f"{region.label} cell {index + 1}",
+                        "salt_volume_m3": region.salt_volume_m3 / count,
+                        "residence_time_s": region.residence_time_s / count,
+                    }
+                )
+            )
+    return cells
+
+
+def _production_weights(regions: Sequence[RegionSpec]) -> np.ndarray:
+    volumes = np.array([r.salt_volume_m3 if r.is_core else 0.0 for r in regions])
+    if volumes.sum() <= 0.0:
+        raise ValueError("precursor production requires positive active-core volume")
+    return volumes / volumes.sum()
 
 
 def synthesize_step3_basis(scope: ScopeV1, package: PlantDesignPackage, config: Step3Config | None = None) -> Step3DesignBasis:
@@ -269,6 +303,9 @@ def synthesize_step3_basis(scope: ScopeV1, package: PlantDesignPackage, config: 
             )
         )
 
+    cells = refine_precursor_regions(
+        regions, config.kinetics.transport_cells_per_region if scope.design_variant.fuel_form == "circulating_liquid_fuel" else 1
+    )
     static_beta_eff = float(beta.sum())
     if scope.design_variant.fuel_form != "circulating_liquid_fuel":
         flowing_beta_eff = static_beta_eff
@@ -285,14 +322,13 @@ def synthesize_step3_basis(scope: ScopeV1, package: PlantDesignPackage, config: 
         # so the initial condition is stationary by construction. Before, they disagreed badly enough
         # that the default case sat at a quasi-equilibrium power of 1.391 at t = 0 and tripped on
         # overpower within one time step.
-        _, equilibrium_source = _precursor_equilibrium(regions, beta, lambdas, prompt_lifetime)
+        _, equilibrium_source = _precursor_equilibrium(cells, beta, lambdas, prompt_lifetime)
         flowing_beta_eff = prompt_lifetime * equilibrium_source
         beta_eff_source = (
             "Derived from the steady state of the region-resolved precursor balance "
             "(lambda_i I - A) C_i = beta_i / Lambda, with A the loop advection operator built from "
-            "the region residence times, then weighted by region importance. Validated against the "
-            "MSRE circulating/static ratio of 0.61-0.83 measured pumped vs. static "
-            "(ORNL-TM-1647, ORNL-TM-4189)."
+            "cell residence times, then weighted by region importance. Spatial convergence is "
+            "checked against an analytical plug-flow loop with zero external importance."
         )
     return Step3DesignBasis(
         variant_id=package.variant_id,
@@ -319,6 +355,7 @@ def synthesize_step3_basis(scope: ScopeV1, package: PlantDesignPackage, config: 
             beta_eff_source=beta_eff_source,
         ),
         regions=regions,
+        precursor_cells=cells,
         notes=[
             "Step 3 design basis synthesized from Step 1 configuration choices and Step 2 plant defaults.",
             "Circulating-fuel precursor transport is activated only for liquid-fuel configurations.",
@@ -594,8 +631,7 @@ def _precursor_equilibrium(
     matrix_base = np.eye(n)
     concentrations = np.zeros((beta.size, n), dtype=float)
     for group in range(beta.size):
-        source = np.zeros(n)
-        source[0] = beta[group] / max(prompt_lifetime_s, 1e-12) * power_frac
+        source = _production_weights(regions) * beta[group] / max(prompt_lifetime_s, 1e-12) * power_frac
         concentrations[group] = np.linalg.solve(lambdas[group] * matrix_base - operator, source)
     delayed_source = float(np.sum(lambdas[:, None] * concentrations * weights[None, :]))
     return concentrations, delayed_source
@@ -603,7 +639,7 @@ def _precursor_equilibrium(
 
 def _steady_precursors(basis: Step3DesignBasis) -> np.ndarray:
     concentrations, _ = _precursor_equilibrium(
-        basis.regions,
+        basis.precursor_cells or basis.regions,
         np.array(basis.kinetics.beta_groups),
         np.array(basis.kinetics.decay_constants_s),
         basis.kinetics.prompt_lifetime_s,
@@ -632,14 +668,10 @@ def _flow_rates(regions: Sequence[RegionSpec]) -> np.ndarray:
     m = np.zeros((n, n))
     if n == 1:
         return m
-    ids = [r.region_id for r in regions]
-    for i in range(n - 1):
-        if ids[i] == "drain_tank" or ids[i + 1] == "drain_tank":
-            continue
-        m[i, i + 1] = 1.0 / max(regions[i].residence_time_s, 1e-6)
-    end = ids.index("downcomer") if "downcomer" in ids else (n - 1 if ids[-1] != "drain_tank" else n - 2)
-    if end >= 0:
-        m[end, 0] = 1.0 / max(regions[end].residence_time_s, 1e-6)
+    active = [i for i, r in enumerate(regions) if (r.parent_region_id or r.region_id) != "drain_tank"]
+    if len(active) > 1:
+        for i, j in zip(active, [*active[1:], active[0]], strict=True):
+            m[i, j] = 1.0 / regions[i].residence_time_s
     return m
 
 
@@ -706,7 +738,9 @@ def _initial_state(basis: Step3DesignBasis) -> _TransientState:
         stable_end_state=False,
         mode="full_power",
         precursor_matrix=_steady_precursors(basis),
-        reactivity_components_pcm={},
+        reactivity_components_pcm=dict.fromkeys(
+            ("control", "fuel_temp", "moderator_temp", "structure_temp", "density", "void", "composition", "external"), 0.0
+        ),
     )
 
 
@@ -949,42 +983,45 @@ def _update_kinetics(
     }
     rho_pcm = float(sum(rho_components.values()))
     state.reactivity_components_pcm = rho_components
-    n_regions = len(basis.regions)
-    importance = np.array([r.importance_weight for r in basis.regions])
+    transport = basis.precursor_cells or basis.regions
+    n_regions = len(transport)
+    importance = np.array([r.importance_weight for r in transport])
+    production = _production_weights(transport)
     rho = rho_pcm * 1e-5
     prompt = max(basis.kinetics.prompt_lifetime_s, 1e-9)
 
-    # One backward-Euler step on the coupled power/precursor system. Previously this was forward Euler
-    # on both: precursors first, then power using the freshly updated precursors. The power equation's
-    # prompt eigenvalue is (rho - beta)/Lambda ~ -15 1/s at rated conditions and grows without bound as
-    # rho approaches beta, so explicit stability requires dt < 2 Lambda / (beta - rho) and the fixed
-    # 0.05 s substep is already only a factor of 2.7 inside that on the nominal case -- and outside it
-    # for any positive reactivity insertion. Solving the two together implicitly removes the limit and,
-    # because the same operator produced the initial condition, leaves an unperturbed steady state
-    # exactly stationary.
-    #
-    # Unknowns are ordered [P, C_00..C_0R, C_10..C_1R, ...]: one power plus one concentration per group
-    # per region. The system is 1 + 6 * n_regions, so 37 for the six-region circulating layout.
-    n_unknowns = 1 + beta.size * n_regions
-    matrix = np.zeros((n_unknowns, n_unknowns))
-    old = np.zeros(n_unknowns)
-    old[0] = state.power_frac
-    matrix[0, 0] = (rho - beta_total) / prompt
-    advection = _advection_operator(basis.regions, state.primary_flow_frac) if basis.fuel_form == "circulating_liquid_fuel" else None
-    for g in range(beta.size):
-        lo = 1 + g * n_regions
-        hi = lo + n_regions
-        old[lo:hi] = state.precursor_matrix[g]
-        # Power -> precursors: production deposits beta_g P / Lambda in the core region only.
-        matrix[lo, 0] = beta[g] / prompt
-        # Precursors -> power: the importance-weighted delayed-neutron source.
-        matrix[0, lo:hi] = lambdas[g] * importance
-        block = -lambdas[g] * np.eye(n_regions)
-        if advection is not None:
-            block = block + advection
-        matrix[lo:hi, lo:hi] = block
-
-    solved = np.linalg.solve(np.eye(n_unknowns) - dt * matrix, old)
+    old = np.concatenate(([state.power_frac], state.precursor_matrix.ravel()))
+    advection = (
+        _advection_operator(transport, state.primary_flow_frac)
+        if basis.fuel_form == "circulating_liquid_fuel"
+        else np.zeros((n_regions, n_regions))
+    )
+    previous_dt = state.previous_kinetics_dt if config.kinetics.time_integrator == "bdf2" else None
+    diagonal, recent, older = bdf_coefficients(dt, previous_dt)
+    rhs = recent * old
+    if older and state.previous_kinetics is not None:
+        rhs += older * state.previous_kinetics
+    arguments = {
+        "dt": dt,
+        "prompt_rate": (rho - beta_total) / prompt,
+        "beta": beta,
+        "decay": lambdas,
+        "prompt_lifetime": prompt,
+        "production": production,
+        "importance": importance,
+        "advection": advection,
+    }
+    solved = solve_precursor_blocks(rhs=rhs, diagonal=diagonal, **arguments)
+    # BDF2 is not unconditionally positivity preserving. Restart with backward
+    # Euler if the history extrapolation produces a negative inventory or power.
+    if diagonal != 1.0 and (not np.all(np.isfinite(solved)) or np.any(solved < -1e-12)):
+        solved = solve_precursor_blocks(rhs=old, diagonal=1.0, **arguments)
+        state.kinetics_fallbacks += 1
+    if not np.all(np.isfinite(solved)) or np.any(solved < -1e-10):
+        raise FloatingPointError("Coupled kinetics solve produced a nonphysical state; reduce the time step")
+    state.previous_kinetics = old
+    state.previous_kinetics_dt = dt
+    was_tripped, was_draining = state.trip_latched, state.drain_open
     state.power_frac = max(1e-8, min(4.0, float(solved[0])))
     for g in range(beta.size):
         lo = 1 + g * n_regions
@@ -1000,6 +1037,8 @@ def _update_kinetics(
         state.mode = "safe_shutdown"
     if state.trip_latched and basis.drain_enabled and (disturbance["force_drain"] or low_flow_trip or high_temp_trip):
         state.drain_open = True
+    if state.trip_latched != was_tripped or state.drain_open != was_draining or state.drain_open or solved[0] > 4.0:
+        state.previous_kinetics_dt = None
     if state.drain_open:
         state.drain_fraction = min(1.0, state.drain_fraction + dt / 90.0)
         state.power_frac *= max(0.85, 1.0 - 0.2 * state.drain_fraction)
@@ -1017,14 +1056,22 @@ def run_transient_case(
     events: list[dict[str, Any]] = []
     snapshots: dict[str, np.ndarray] = {}
     output_dt = config.transient.minimum_output_dt_s
-    substeps = max(1, round(output_dt / max(config.kinetics.time_step_min_s, min(config.kinetics.time_step_max_s, 0.05))))
-    dt = output_dt / substeps
+    internal_dt = min(config.kinetics.time_step_max_s, max(config.kinetics.time_step_min_s, 0.05))
     total_offgas = 0.0
     total_precip = 0.0
-    times = np.arange(0.0, config.transient.end_time_s + output_dt, output_dt)
+    times = np.unique(np.append(np.arange(0.0, config.transient.end_time_s, output_dt), config.transient.end_time_s))
+    transport = basis.precursor_cells or basis.regions
+    parent_indices = {
+        r.region_id: [i for i, c in enumerate(transport) if (c.parent_region_id or c.region_id) == r.region_id] for r in basis.regions
+    }
     for time_s in times:
-        state.time_s = float(time_s)
-        for _ in range(substeps):
+        while state.time_s < time_s - 1e-10:
+            boundary = (
+                min(float(time_s), config.transient.event_time_s) if state.time_s < config.transient.event_time_s - 1e-10 else float(time_s)
+            )
+            dt = min(internal_dt, boundary - state.time_s)
+            if abs(state.time_s - config.transient.event_time_s) < 1e-10:
+                state.previous_kinetics_dt = None
             d = _scenario_disturbance(config, basis, state, state.time_s)
             removed, precip = _apply_chemistry(state, config.chemistry, basis, d, dt)
             total_offgas += removed
@@ -1040,6 +1087,7 @@ def run_transient_case(
                 and state.fuel_temp_c <= (650.0 if basis.salt_family == "chloride" else 620.0)
             ):
                 state.stable_end_state = True
+            state.time_s = min(float(time_s), state.time_s + dt)
         rows.append(
             {
                 "time_s": float(time_s),
@@ -1059,13 +1107,14 @@ def run_transient_case(
                 "drain_open": int(state.drain_open),
                 "drain_fraction": state.drain_fraction,
                 "rho_total_pcm": sum(state.reactivity_components_pcm.values()),
+                "kinetics_positivity_restarts": state.kinetics_fallbacks,
                 **{f"rho_{k}_pcm": v for k, v in state.reactivity_components_pcm.items()},
             }
         )
         precursor_rows.append(
             {
                 "time_s": float(time_s),
-                **{f"precursor_{r.region_id}": float(state.precursor_matrix[:, idx].sum()) for idx, r in enumerate(basis.regions)},
+                **{f"precursor_{r.region_id}": float(state.precursor_matrix[:, parent_indices[r.region_id]].sum()) for r in basis.regions},
                 **{f"group_{g + 1}": float(state.precursor_matrix[g].sum()) for g in range(state.precursor_matrix.shape[0])},
             }
         )

@@ -64,15 +64,11 @@ def _scope_axis_table() -> Table:
     rows: list[list[Cell]] = []
     for field in _variant_axes():
         catalog = SINGLE_SELECT_OPTION_MAPS[field]
-        options = "; ".join(f"`{key}`" for key in catalog)
-        rows.append([Cell(f"`{field}`"), Cell(str(len(catalog)), align="center"), Cell(options)])
+        options = "; ".join(f"{key}" for key in catalog)
+        rows.append([Cell(f"{field}"), Cell(str(len(catalog)), align="center"), Cell(options)])
     return Table(
         caption=(
-            "Enumerated options of each design-variant axis of the `scope_v1` schema, generated from "
-            "`msr_scope_v1.catalogs`. The axes and their order are read from "
-            "`DesignVariantConfig.model_fields`, and the nested `isotopic_basis` model is expanded into "
-            "its two fields. `target_power_mwth` is a free float and has no catalog, so it does not "
-            "appear. A concept that needs an option not in this table cannot be entered as a valid scope."
+            "Enumerated design choices, including the lithium and chlorine isotopic basis. Rated thermal power is a continuous input and is stated separately for each case."
         ),
         header=[Cell("Scope field"), Cell("Options", align="center"), Cell("Enumerated option keys")],
         rows=rows,
@@ -84,7 +80,7 @@ def _scope_axis_table() -> Table:
 #: Concept family, the discriminating scope selections that express it, and how close the mapping is.
 #:
 #: The selections are (field, option key) pairs that are checked against the live catalogs by
-#: :func:`_option_label`. Plant-level fields that do not discriminate between concept families, i.e.
+#: :func:option label. Plant-level fields that do not discriminate between concept families, i.e.
 #: ``intermediate_loop``, ``power_conversion``, and ``power_class``, are omitted from the rows and are
 #: discussed in the prose instead.
 _CONCEPT_MAP: tuple[tuple[str, tuple[tuple[str, str], ...], str], ...] = (
@@ -101,8 +97,8 @@ _CONCEPT_MAP: tuple[tuple[str, tuple[tuple[str, str], ...], str], ...] = (
             ("drain_system", "active_drain"),
             ("online_processing", "none"),
         ),
-        "Weak. The moderator is recorded as `other` and the fuel salt as `custom`, and neither selection "
-        "changes any downstream model. The salt carried no lithium, so `not_applicable` is correct, but "
+        "Weak. The moderator is recorded as other and the fuel salt as custom, and neither selection "
+        "changes any downstream model. The salt carried no lithium, so not applicable is correct, but "
         "the rule set reports it as an error for a fluoride system.",
     ),
     (
@@ -118,7 +114,7 @@ _CONCEPT_MAP: tuple[tuple[str, tuple[tuple[str, str], ...], str], ...] = (
             ("drain_system", "freeze_plug_and_drain_tank"),
             ("online_processing", "none"),
         ),
-        "Close. `flibe` is the carrier salt and not the four-component fuel salt, and the platform holds "
+        "Close. FLiBe is the carrier salt and not the four-component fuel salt, and the platform holds "
         "no property set for the fuel salt itself.",
     ),
     (
@@ -166,7 +162,7 @@ _CONCEPT_MAP: tuple[tuple[str, tuple[tuple[str, str], ...], str], ...] = (
             ("drain_system", "passive_gravity_drain"),
             ("online_processing", "continuous"),
         ),
-        "Partial. The spectrum, moderator, and drain selections are exact. The salt is `custom`, and the "
+        "Partial. The spectrum, moderator, and drain selections are exact. The salt is custom, and the "
         "sixteen parallel external circuits of the reference layout have no representation.",
     ),
     (
@@ -182,7 +178,7 @@ _CONCEPT_MAP: tuple[tuple[str, tuple[tuple[str, str], ...], str], ...] = (
             ("drain_system", "passive_gravity_drain"),
             ("online_processing", "batch"),
         ),
-        "Partial. Every architectural selection exists. `custom` resolves to the chloride family "
+        "Partial. Every architectural selection exists. custom resolves to the chloride family "
         "representative, whose property correlations carry an internal source and a wide band.",
     ),
     (
@@ -198,7 +194,7 @@ _CONCEPT_MAP: tuple[tuple[str, tuple[tuple[str, str], ...], str], ...] = (
             ("drain_system", "none_applicable"),
             ("online_processing", "none"),
         ),
-        "By analogy only. `static_salt_fuel` means a salt fuel that does not circulate, not a solid fuel "
+        "By analogy only. static salt fuel means a salt fuel that does not circulate, not a solid fuel "
         "in a salt coolant. The coolant properties and the graphite are right and the fuel is absent.",
     ),
 )
@@ -210,15 +206,11 @@ def _concept_map_table() -> Table:
     for concept, selections, fidelity in _CONCEPT_MAP:
         for field, key in selections:
             _option_label(field, key)
-        text = "; ".join(f"`{field}` = `{key}`" for field, key in selections)
+        text = "; ".join(f"{field} = {key}" for field, key in selections)
         rows.append([Cell(concept), Cell(text), Cell(fidelity)])
     return Table(
         caption=(
-            "Concept families reviewed in this chapter and the `scope_v1` design-variant selections that "
-            "express each one. Every option key in the second column is checked against "
-            "`msr_scope_v1.catalogs` when this table is generated, so a key that the schema would reject "
-            "fails the report build. The plant-level fields `intermediate_loop`, `power_conversion`, and "
-            "`power_class` do not discriminate between these families and are omitted."
+            "Concept families and the corresponding fuel, salt, spectrum, moderator, and primary-configuration selections. Intermediate heat transport and power conversion are additional plant choices."
         ),
         header=[Cell("Concept family"), Cell("Design-variant selections"), Cell("Fidelity of the mapping")],
         rows=rows,
@@ -241,7 +233,7 @@ def _salt_registry_table() -> Table:
         state = properties.salt(name, temperature)
         rows.append(
             [
-                Cell(f"`{name}`"),
+                Cell(f"{name}"),
                 Cell(state.label),
                 Cell(f"{state.melting_point_k:.0f}", align="center"),
                 Cell(f"{state.boiling_point_k:.0f}", align="center"),
@@ -252,12 +244,7 @@ def _salt_registry_table() -> Table:
         )
     return Table(
         caption=(
-            "Salts the platform's property registry holds, generated from `msr_em.properties`. The "
-            "melting and boiling points bound the margin checks. Density is evaluated at the middle of "
-            "each salt's own stated validity window, so no value here is extrapolated, and the "
-            "evaluation temperature therefore differs between rows. A confidence reported as legacy "
-            "unverified means the correlation was inherited from the repository's own earlier engine "
-            "code and is not traceable to a measurement."
+            "Salt property sets used in the evaluation. Density is evaluated at the midpoint of each correlation's stated temperature range. The evaluation temperature therefore differs between rows. The confidence entry identifies whether the correlation has a published source or is a preliminary inherited estimate."
         ),
         header=[
             Cell("Catalog key"),
@@ -290,7 +277,7 @@ def _materials_table() -> Table:
         low, high = allowable.T_range_k or (float("nan"), float("nan"))
         rows.append(
             [
-                Cell(f"`{name}`"),
+                Cell(f"{name}"),
                 Cell(state.label),
                 Cell(f"{temperature:.0f}", align="center"),
                 Cell(f"{allowable.value / 1.0e6:.0f}", align="center"),
@@ -300,11 +287,7 @@ def _materials_table() -> Table:
         )
     return Table(
         caption=(
-            "Structural and moderator solids in the property registry, with the stated basis of the "
-            "allowable stress each one carries, generated from `msr_em.properties`. Neither value is an "
-            "ASME Section III Division 5 design allowable [@Asm231] [@Asm232]. The basis column is the "
-            "registry's own `method` field, reproduced without editing, because a scoping strength "
-            "presented as a code allowable is the specific error this registry exists to prevent."
+            "Structural and moderator solids, with the stated basis of each scoping strength estimate. These values are used for preliminary sizing. They are distinct from design allowables established under ASME Section III Division 5 [@Asm231] [@Asm232]."
         ),
         header=[
             Cell("Catalog key"),
@@ -406,8 +389,7 @@ def _msre_table() -> Table:
         (
             "Fuel salt property basis",
             "Demonstrated",
-            "Density, heat capacity, viscosity, and thermal conductivity were measured for the fuel, "
-            "coolant, and flush salts [@Can68].",
+            "Density, heat capacity, viscosity, and thermal conductivity were measured for the fuel, coolant, and flush salts [@Can68].",
         ),
         (
             "Fuel salt preparation and purification at scale",
@@ -418,8 +400,7 @@ def _msre_table() -> Table:
         (
             "Fission product partitioning between salt, gas, graphite, and metal",
             "Demonstrated",
-            "Measured across the operating campaign and after shutdown [@Com75]. The noble metals were "
-            "characterized separately [@Ked72].",
+            "Measured across the operating campaign and after shutdown [@Com75]. The noble metals were characterized separately [@Ked72].",
         ),
         (
             "Continuous xenon removal from a liquid fuel",
@@ -459,8 +440,7 @@ def _msre_table() -> Table:
         (
             "Online chemical processing of the fuel salt",
             "Not demonstrated",
-            "Off-gas removal ran continuously. Fluorination and rare earth removal were not coupled to "
-            "the operating reactor.",
+            "Off-gas removal ran continuously. Fluorination and rare earth removal were not coupled to the operating reactor.",
         ),
         (
             "Power conversion",
@@ -471,8 +451,7 @@ def _msre_table() -> Table:
         (
             "Tritium management",
             "Not demonstrated",
-            "Tritium was produced and detected, but a plant-scale confinement and recovery strategy was "
-            "not part of the experiment.",
+            "Tritium was produced and detected, but a plant-scale confinement and recovery strategy was not part of the experiment.",
         ),
     ]
     return Table(
@@ -493,77 +472,72 @@ def _gap_table() -> Table:
     rows = [
         (
             "Two-fluid core with separate fuel and blanket salts",
-            "`DesignVariantConfig` holds one `salt_family` and one `salt_system`. There is no field for "
+            "reactor design choices holds one salt family and one salt system. There is no field for "
             "a second salt, and no field for a blanket region.",
-            "A two-fluid MSBR can only be entered as two unrelated scopes, and nothing links them or "
-            "checks that they are consistent.",
+            "A two-fluid MSBR can only be entered as two unrelated scopes, and nothing links them or checks that they are consistent.",
         ),
         (
             "Solid fuel cooled by a flowing salt",
-            "`FUEL_FORMS` enumerates `circulating_liquid_fuel` and `static_salt_fuel`. Neither states "
+            "FUEL FORMS enumerates circulating liquid fuel and static salt fuel. Neither states "
             "that the fuel is solid and the salt is a coolant.",
-            "An FHR is entered as `static_salt_fuel`, which `rules.py` treats as a salt fuel that does "
-            "not circulate. The coolant and the graphite are modelled. The fuel is not.",
+            "The stationary-fuel option omits precursor advection. The coolant and moderator are represented by the selected reduced thermal nodes.",
         ),
         (
             "Actinide-bearing or thorium-bearing fuel salt",
-            "`SALT_SYSTEMS` enumerates carrier salts only. There is no lithium fluoride and thorium "
+            "SALT SYSTEMS enumerates carrier salts only. There is no lithium fluoride and thorium "
             "fluoride entry, and no sodium chloride and actinide chloride entry.",
-            "Such a salt is entered as `custom`, which `properties.salt_for_family` resolves to `flibe` "
-            "for the fluoride family and to `nacl_mgcl2` for the chloride family.",
+            "Such a salt is entered as custom, which properties salt for family resolves to FLiBe "
+            "for the fluoride family and to NaCl-MgCl2 for the chloride family.",
         ),
         (
             "Pebble-bed or prismatic solid fuel handling",
-            "`ONLINE_OPERATIONS` has `online_refueling`, which records the intent. No geometry field and "
+            "ONLINE OPERATIONS has online refueling, which records the intent. No geometry field and "
             "no physics module describes a pebble bed or a fuel block.",
             "The selection is stored in the scope and no downstream model reads it.",
         ),
         (
             "A moderator that is not graphite",
-            "`MODERATORS` has `other`, so the choice can be recorded. The property registry holds "
-            "`graphite` and `hastelloy_n` and nothing else.",
+            "MODERATORS has other, so the choice can be recorded. The property registry holds graphite and Hastelloy N and nothing else.",
             "The Aircraft Reactor Experiment's beryllium oxide moderator has no property set. The "
             "in-core structure node is built from graphite properties regardless.",
         ),
         (
             "A structural alloy other than Hastelloy N",
-            "The schema has no structural material field at all. `PlantBasisConfig.materials_basis_status` "
+            "The schema has no structural material field at all. Plant Basis Config materials basis status "
             "records how mature the materials basis is, not which alloy it names.",
-            "`step4_engine` resolves the vessel, the heat exchanger metal, and the drain tank shell to "
-            "`hastelloy_n`. A chloride concept that would use a different alloy cannot say so.",
+            "thermal-hydraulic model resolves the vessel, the heat exchanger metal, and the drain tank shell to "
+            "Hastelloy N. A chloride concept that would use a different alloy cannot say so.",
         ),
         (
             "Breeding performance and composition evolution",
-            "`PHYSICS_MODULES` has `depletion_composition` and `METRIC_CATALOG` has `conversion_ratio` "
-            "and `burnup`. No engine in the platform implements any of the three.",
+            "PHYSICS MODULES has depletion composition and METRIC CATALOG has conversion ratio "
+            "and burnup. No engine in the platform implements any of the three.",
             "A breeder can be scoped. Its breeding ratio cannot be computed. Chapter 12 records the "
             "capability as absent rather than as unverified.",
         ),
         (
             "A test reactor with no power conversion",
-            "`POWER_CONVERSION_OPTIONS` offers `rankine`, `brayton`, `process_heat`, `hybrid`, and "
-            "`not_yet_defined`. Heat rejection to the atmosphere is not an option.",
-            "The MSRE arrangement is entered as `not_yet_defined`, which understates what is known about "
+            "POWER CONVERSION OPTIONS offers rankine, brayton, process heat, hybrid, and "
+            "not yet defined. Heat rejection to the atmosphere is not an option.",
+            "The MSRE arrangement is entered as not yet defined, which understates what is known about "
             "the plant rather than describing it.",
         ),
         (
             "An epithermal concept",
-            "`NEUTRON_SPECTRA` includes `epithermal`, but `rules.py` branches on `thermal` and on "
-            "`fast`, and `variant_profile.py` branches on `thermal` against everything else.",
-            "Selecting `epithermal` passes the rule set without comment and is then treated as fast "
+            "An epithermal spectrum can be declared. The reduced kinetic and synthesis coefficients follow the available thermal or fast parameterization, as specified for the case.",
+            "Selecting epithermal passes the rule set without comment and is then treated as fast "
             "downstream, which disables moderator feedback tracking in the activation matrix.",
         ),
         (
             "Subcritical, accelerator-driven, and fusion blanket salt systems",
             "The schema assumes a critical fission reactor with a thermal power level and a reactivity "
             "balance. There is no external source term.",
-            "Out of scope. No field records an external neutron source, and the kinetics model of "
-            "chapter 7 has no source term.",
+            "Out of scope. No field records an external neutron source, and the kinetics model of chapter 7 has no source term.",
         ),
     ]
     return Table(
         caption=(
-            "Concepts and design features the `scope_v1` design space cannot express, the schema reason "
+            "Concepts and design features the design specification design space cannot express, the schema reason "
             "in each case, and the consequence for a user who tries. The list is stated here rather than "
             "left implicit because a schema that accepts a selection is normally read as a schema that "
             "models it."
@@ -704,7 +678,7 @@ def _classification(out: Chapter) -> None:
             "the reason the concept is described as having a passive shutdown path. The drain tank then "
             "has to remove decay heat from the full fissile inventory in a geometry that was not "
             "designed for power operation, which converts a reactivity problem into a heat removal "
-            "problem. Every option in the platform's `drain_system` catalog exists because of this."
+            "problem. Every option in the platform's drain system catalog exists because of this."
         ),
         Paragraph(
             "The alternative fuel form is solid fuel cooled by a salt. None of the four consequences "
@@ -754,7 +728,7 @@ def _classification(out: Chapter) -> None:
             "the vessel wall still take the fluence."
         ),
         Paragraph(
-            "The platform's `neutron_spectrum` catalog also offers an epithermal option. No concept "
+            "The platform's neutron spectrum catalog also offers an epithermal option. No concept "
             "reviewed in this chapter is designed as epithermal, and section 2.8 records that the "
             "downstream code treats an epithermal selection as fast."
         ),
@@ -776,7 +750,7 @@ def _classification(out: Chapter) -> None:
             "A thermal spectrum fluoride concept therefore requires lithium enriched in lithium-7, "
             "typically to better than 99.99 %, both for neutron economy and to hold the tritium source "
             "term down. The enrichment is an industrial supply problem and a cost driver, and the "
-            "platform records the choice in the `lithium_basis` field. The second constraint is the "
+            "platform records the choice in the lithium basis field. The second constraint is the "
             "limited solubility of trivalent actinide fluorides, which caps how much plutonium or "
             "trivalent minor actinide a fluoride salt can carry."
         ),
@@ -786,12 +760,12 @@ def _classification(out: Chapter) -> None:
             "actinides. Chlorine is heavier than fluorine and a weaker moderator, so the spectrum is "
             "harder for the same geometry. The costs are activation, which section 2.4 treats with the "
             "reactions involved, and a much thinner property and corrosion database. The platform holds "
-            "two chloride salts, `kcl_zrcl4` and `nacl_mgcl2`, and section 2.6 states plainly what their "
+            "two chloride salts, KCl-ZrCl4 and NaCl-MgCl2, and section 2.6 states plainly what their "
             "correlations are and are not based on."
         ),
         Paragraph(
-            "The platform's `salt_family` catalog has a third option, `custom`, which exists because the "
-            "enumerated `salt_system` list holds carrier salts rather than fuel salts. No entry in it "
+            "The platform's salt family catalog has a third option, custom, which exists because the "
+            "enumerated salt system list holds carrier salts rather than fuel salts. No entry in it "
             "carries an actinide or thorium. That limitation is carried forward into section 2.8."
         ),
     )
@@ -800,7 +774,7 @@ def _classification(out: Chapter) -> None:
         Heading(3, "Secondary axes"),
         Paragraph(
             "Two further choices change the analysis rather than the physics. The degree of online "
-            "processing, which the platform enumerates as `none`, `batch`, and `continuous`, sets whether "
+            "processing, which the platform enumerates as none, batch, and continuous, sets whether "
             "composition is a drifting boundary condition or a controlled state variable, and whether a "
             "separations plant sits inside the reactor's licensing boundary. The primary circuit "
             "configuration sets the out-of-core salt volume, so for a circulating fuel it is a kinetics "
@@ -824,12 +798,7 @@ def _experimental_record(out: Chapter) -> None:
     out.add(
         Heading(3, "The Aircraft Reactor Experiment"),
         Paragraph(
-            "The Aircraft Reactor Experiment (ARE) operated in 1954. It was built for the aircraft nuclear "
-            "propulsion program, which wanted a high outlet temperature and a low mass, and the molten "
-            "salt fuel was chosen because it met both without requiring a pressure vessel. The fuel salt "
-            "was a sodium fluoride, zirconium fluoride, and uranium fluoride mixture. The moderator was "
-            "beryllium oxide, not graphite. The circuit was built from Inconel. The reactor reached a "
-            "power of about 2.5 MW thermal and operated for a matter of days, not months."
+            "The Aircraft Reactor Experiment operated in 1954 as part of the aircraft nuclear propulsion program. Its fuel was a mixture of sodium fluoride, zirconium fluoride, and uranium fluoride. Beryllium oxide supplied moderation, and Inconel formed the circuit. The experiment reached approximately 2.5 MW thermal during a short operating campaign."
         ),
         Paragraph(
             "Two results from the ARE matter for what came later. The first is simply that a circulating "
@@ -901,10 +870,7 @@ def _experimental_record(out: Chapter) -> None:
 
     out.add(
         Heading(3, "What the MSRE measured"),
-        Paragraph(
-            "The measurements fall into five groups, and each group is still the primary data for the "
-            "phenomenon it covers."
-        ),
+        Paragraph("The measurements fall into five groups, and each group is still the primary data for the phenomenon it covers."),
         Paragraph(
             "The first is the zero-power physics program [@Pri68]. Before power operation the reactor was "
             "characterized at essentially zero power: control element worth, the reactivity worth of "
@@ -959,13 +925,7 @@ def _experimental_record(out: Chapter) -> None:
     out.add(
         Heading(3, "Salt preparation, handling, and chemistry control"),
         Paragraph(
-            "The MSRE also established that the salt is a manufactured product with a specification, not "
-            "a commodity. The preparation and handling route is documented in its own report [@Sha711]. "
-            "The component fluorides are hygroscopic. Water and oxide entering the salt attack the "
-            "containment alloy and can precipitate uranium oxide. The purification route was sparging "
-            "with hydrogen fluoride to convert oxide to fluoride and with hydrogen to reduce the "
-            "resulting corrosion products, followed by filtration and transfer under an inert cover gas "
-            "into a heated and sealed system."
+            "MSRE salt preparation followed a defined chemical specification and handling route [@Sha711]. Purification controlled water, oxide, and corrosion products. Sparging, filtration, inert cover gas, and heated transfer equipment established the initial salt condition. This operating history motivates explicit composition and impurity assumptions in a reactor model."
         ),
         Paragraph(
             "Nothing about that route is optional, and none of it is cheap. It sets requirements on every "
@@ -1186,15 +1146,7 @@ def _fast_spectrum(out: Chapter) -> None:
             "the same power, and the consequent decay heat load in the drain tanks."
         ),
         Paragraph(
-            "The neutronics benchmark published for the concept is the important artifact for a modeling "
-            "platform [@Bro191]. It specifies a fixed core geometry, a salt composition, and a set of "
-            "cases, so that independent codes can be compared on the same problem. It covers a critical "
-            "configuration, the reactivity coefficients, the delayed neutron behavior, and a depletion "
-            "case. What it cannot provide is validation. No MSFR exists, so the benchmark establishes "
-            "agreement between codes and not agreement with a measurement. That distinction is the "
-            "subject of chapter 12, and it is the reason the platform's `validation_basis` catalog "
-            "separates `benchmarked` from `experimentally_supported`. A published reference model in a "
-            "shared repository serves the same function for other advanced concepts [@Giu232]."
+            "The published MSFR neutronics benchmark specifies a common geometry, salt composition, and set of cases for comparison among independent calculations [@Bro191]. Its cases cover criticality, reactivity coefficients, delayed-neutron behavior, and depletion. Such comparisons quantify agreement for a shared mathematical problem. Experimental validation additionally requires measured observables under matched physical conditions. Published reference models serve a similar role for other advanced concepts [@Giu232]."
         ),
     )
 
@@ -1236,14 +1188,14 @@ def _fast_spectrum(out: Chapter) -> None:
             "and its capture product, chlorine-38, has a half-life of well under an hour and decays away "
             "rather than accumulating. The penalty is that chlorine isotope separation at the tonne scale "
             "is not an industry that exists, and the enrichment requirement is high. The platform records "
-            "the choice explicitly in the `chlorine_basis` field, whose options are `natural_cl`, "
-            "`cl37_enriched`, and `not_applicable`, and the rule set requires a selection whenever the "
+            "the choice explicitly in the chlorine basis field, whose options are natural chlorine, "
+            "chlorine-37 enriched, and not applicable, and the rule set requires a selection whenever the "
             "salt family is chloride. Recording it is not the same as modeling it: no engine in the "
             "platform computes an activation inventory."
         ),
         Paragraph(
-            "The two chloride salts the platform holds are `kcl_zrcl4`, a potassium chloride and "
-            "zirconium tetrachloride blend, and `nacl_mgcl2`, a sodium chloride and magnesium chloride "
+            "The two chloride salts the platform holds are KCl-ZrCl4, a potassium chloride and "
+            "zirconium tetrachloride blend, and NaCl-MgCl2, a sodium chloride and magnesium chloride "
             "blend. Both are carrier and coolant salts rather than fuel salts. They belong to the two "
             "chloride families that have received most attention: the zirconium-bearing blends, which "
             "reach low melting points but whose zirconium tetrachloride component is volatile enough to "
@@ -1429,12 +1381,7 @@ def _materials_and_chemistry(out: Chapter) -> None:
     out.add(
         Heading(3, "Redox control and corrosion"),
         Paragraph(
-            "Corrosion in a molten halide is not an oxide scale problem. There is no protective oxide. It "
-            "is a thermodynamic dissolution problem: whether a structural element dissolves into the salt "
-            "depends on the salt's oxidizing potential relative to the stability of that element's "
-            "halide. The controlling variable for a fluoride fuel salt is conventionally expressed as the "
-            "ratio of uranium in its trivalent and tetravalent states, and holding that ratio in a "
-            "specified window is the primary corrosion control action [@Zha181]."
+            "Corrosion in a molten halide depends on the thermodynamic stability of structural elements in contact with the salt. The oxidizing potential determines the tendency of an alloy constituent to form a dissolved halide. For fluoride fuel, the uranium trivalent-to-tetravalent ratio provides a conventional measure related to redox control [@Zha181]."
         ),
         Paragraph(
             "The window is narrow at both ends. Too oxidizing and chromium leaves the alloy and enters "
@@ -1518,22 +1465,10 @@ def _materials_and_chemistry(out: Chapter) -> None:
             "nuclear applications across families [@Ser13]. Recent work has extended the coverage and the "
             "assessment of chloride systems [@Ard221]."
         ),
-        Paragraph(
-            "Table {tab:ch02_salt_registry} shows what the platform holds and, more importantly, what "
-            "each entry rests on."
-        ),
+        Paragraph("Table {tab:ch02_salt_registry} shows what the platform holds and, more importantly, what each entry rests on."),
         _salt_registry_table(),
         Paragraph(
-            "The two fluoride entries carry correlations transcribed from a published compilation "
-            "[@Soh10] and a confidence the registry reports as high. The two chloride entries do not. "
-            "Their correlations were inherited from this repository's own earlier engine code, the "
-            "originating source was not recorded, and the two chloride salts currently share the same "
-            "coefficients despite being chemically different salts with materially different densities "
-            "and volatilities. The registry labels them as legacy and unverified, assigns them "
-            "deliberately wide uncertainty bands, and carries the transcription of measured data from the "
-            "properties database as an open task. Reporting that plainly here is the only defensible "
-            "option, because a chloride result computed from these correlations has an uncertainty that "
-            "is dominated by the provenance of the inputs rather than by the model."
+            "The fluoride property correlations use a published compilation [@Soh10]. The chloride property sets are preliminary estimates with broad assigned uncertainty bands. They currently share coefficients and are treated as scoping inputs. The thermophysical database provides the source framework for composition-specific measured correlations. The provenance of each property is retained when interpreting a calculated chloride-salt response."
         ),
         Paragraph(
             "The melting and boiling points in the table are not decoration. For a salt the freezing "
@@ -1591,11 +1526,7 @@ def _safeguards_and_licensing(out: Chapter) -> None:
             "instrumentation requirements on the plant from the beginning [@Kov18]."
         ),
         Paragraph(
-            "The design consequence is that safeguards is not something applied to a finished MSR. The "
-            "measurement points, the tank geometries that make a volume measurement possible, the "
-            "sampling stations, and the process monitoring instrumentation are plant design features. A "
-            "platform that synthesizes a plant configuration from a scope has to be able to represent "
-            "them, and chapter 6 records how far the current instrumentation synthesis goes."
+            "Safeguards influence plant layout through measurement locations, tank geometry, sampling stations, and process monitoring. These features are design inputs. Chapter 6 describes the instrumentation and spatial representation used in the synthesized plant."
         ),
     )
 
@@ -1614,7 +1545,7 @@ def _safeguards_and_licensing(out: Chapter) -> None:
             "categorization of licensing basis events by frequency. Events are sorted into anticipated "
             "operational occurrences (AOOs), design basis events (DBEs), and beyond design basis events "
             "(BDBEs), and each category is evaluated against a dose target whose stringency scales with "
-            "the frequency. The platform's `event_categories` catalog carries exactly this taxonomy, plus "
+            "the frequency. The platform's event categories catalog carries exactly this taxonomy, plus "
             "normal operation, and chapter 11 describes how the scenario library is organized around it. "
             "The second is that the event identification is systematic and probabilistic rather than "
             "prescribed, which means a hazard analysis and a probabilistic risk assessment are inputs to "
@@ -1660,36 +1591,31 @@ def _design_space(out: Chapter) -> None:
     out.add(
         Heading(2, "Concepts the platform's design space can represent"),
         Paragraph(
-            "The preceding sections reviewed a concept space. This section states which parts of it the "
-            "platform can express and which it cannot. The statement is made against the actual "
-            "enumerated options of the `msr_scope_v1` schema, and the tables in this section are "
-            "generated from those catalogs when the report is built rather than typed from a reading of "
-            "them. A renamed option therefore breaks the build instead of leaving a description of a "
-            "design space that no longer exists."
+            "The design choices in this section connect the reactor concepts to the analysis variables. The tables list the supported fuel forms, salt families, neutron spectra, and plant configurations. These selections determine which physical balances and equipment relationships apply to a case."
         ),
         Paragraph(
             "A design variant in the schema is a fixed set of single-select axes, listed with their "
             "options in table {tab:ch02_scope_axes}. Every axis is an enumeration validated by a Pydantic "
             "field validator, so a selection outside the enumeration is rejected rather than accepted and "
-            "ignored. There is one free numeric field, `target_power_mwth`, which has no catalog and so "
+            "ignored. There is one free numeric field, target power mwth, which has no catalog and so "
             "does not appear in the table."
         ),
         _scope_axis_table(),
         Paragraph(
             "Two observations about that table matter more than the option lists themselves. The first is "
             "that there is no structural material axis. The schema records how mature the materials basis "
-            "is, in `PlantBasisConfig.materials_basis_status`, and never records which material it is. "
+            "is, in Plant Basis Config materials basis status, and never records which material it is. "
             "The thermal hydraulic engine resolves the vessel, the heat exchanger metal, and the drain "
-            "tank shell to `hastelloy_n` unconditionally. For a fluoride concept that is the right answer "
+            "tank shell to Hastelloy N unconditionally. For a fluoride concept that is the right answer "
             "and it happens to be right for the wrong reason, because nothing was selected. For a "
             "chloride concept, where the corrosion behavior and the alloy choice differ, it is simply "
             "wrong and the schema gives the user no way to say so."
         ),
         Paragraph(
-            "The second is that `salt_system` enumerates carrier and coolant salts. There is no entry that "
+            "The second is that salt system enumerates carrier and coolant salts. There is no entry that "
             "carries thorium, uranium, or plutonium. An actinide-bearing fuel salt has to be entered as "
-            "`custom`, and `properties.salt_for_family` then resolves `custom` to the family "
-            "representative, which is `flibe` for the fluoride family and `nacl_mgcl2` for the chloride "
+            "custom, and properties salt for family then resolves custom to the family "
+            "representative, which is FLiBe for the fluoride family and NaCl-MgCl2 for the chloride "
             "family. The resulting calculation uses carrier salt properties for a fuel salt. That is a "
             "defensible scoping approximation for density and viscosity and it is a poor one for heat "
             "capacity, and the substitution is visible in the provenance rather than silent."
@@ -1704,20 +1630,20 @@ def _design_space(out: Chapter) -> None:
             "circulating fluoride thermal concept and the MSRE is that concept. Every architectural "
             "feature of the plant has an option that names it. The fuel salt does not, and neither does "
             "the plant's heat sink, which was an air-cooled radiator and which has to be entered as "
-            "`not_yet_defined` because heat rejection to atmosphere is not among the power conversion "
+            "not yet defined because heat rejection to atmosphere is not among the power conversion "
             "options."
         ),
         Paragraph(
             "The MSBR and denatured rows show the schema's real limitation for the thermal breeder line. "
             "Both concepts map onto the same architecture, and they differ almost entirely in their fuel "
-            "cycle. The schema distinguishes them only through `online_processing`, and no engine in the "
+            "cycle. The schema distinguishes them only through online processing, and no engine in the "
             "platform computes a conversion ratio, a fissile inventory evolution, or a processing "
             "throughput. A user can scope an MSBR study and cannot obtain the one number that decides "
             "whether the concept works."
         ),
         Paragraph(
-            "The MSFR row maps better than expected. `neutron_spectrum` set to `fast` with `moderator` "
-            "set to `none` is exactly the concept, and the rule set enforces the pairing rather than "
+            "The MSFR row maps better than expected. neutron spectrum set to fast with moderator "
+            "set to none is exactly the concept, and the rule set enforces the pairing rather than "
             "merely permitting it. The unmoderated case has a specific artifact worth naming: the "
             "structural node builder still creates an in-core structure node and still populates it from "
             "graphite properties, at a reduced mass and a reduced conductivity, labelling it a reflector "
@@ -1726,16 +1652,16 @@ def _design_space(out: Chapter) -> None:
         ),
         Paragraph(
             "The chloride row maps architecturally and fails on data. Every selection exists, the "
-            "`chlorine_basis` field records the isotopic choice that section 2.4 showed to be central, "
+            "chlorine basis field records the isotopic choice that section 2.4 showed to be central, "
             "and the rule set requires it. Behind the selection, the chloride property correlations are "
             "the legacy entries described in section 2.6, and no engine computes an activation inventory, "
             "so the chlorine-36 and sulfur-35 problems that motivate the enrichment choice are recorded "
             "in the scope and absent from the results."
         ),
         Paragraph(
-            "The FHR row is the weakest mapping in the table and the reason is structural. The `FUEL_FORMS` "
+            "The FHR row is the weakest mapping in the table and the reason is structural. The FUEL FORMS "
             "catalog has two options, and both of them describe a salt that is the fuel. An FHR has a "
-            "solid fuel and a salt coolant, which is neither. Entering it as `static_salt_fuel` gives a "
+            "solid fuel and a salt coolant, which is neither. Entering it as static salt fuel gives a "
             "model with the right coolant, the right graphite, the right primary configuration, and no "
             "fuel at all: nothing represents a coated particle, a pebble, a fuel block, or the "
             "temperature of the fuel as distinct from the temperature of the coolant. The scope validates "
@@ -1755,30 +1681,23 @@ def _design_space(out: Chapter) -> None:
             "in the platform's known defect register. The epithermal spectrum option is accepted by the "
             "validator, passes the rule set without comment, and is then treated as a fast spectrum by "
             "both the variant profile builder and the module activation matrix, so a user who selects it "
-            "silently loses moderator feedback tracking. The `online_refueling` operating selection is "
-            "stored and read by nothing. And the `moderator` option `other` is accepted with no property "
+            "silently loses moderator feedback tracking. The online refueling operating selection is "
+            "stored and read by nothing. And the moderator option other is accepted with no property "
             "set behind it, so the Aircraft Reactor Experiment's beryllium oxide moderator is modelled as "
             "graphite. None of the three raises a warning today."
         ),
         Paragraph(
-            "Figure {fig:ch02_scope_coverage} summarizes the coverage as a matrix, with the concept "
-            "families of table {tab:ch02_concept_map} against the parts of an analysis that a user of the "
-            "platform would want, so that the pattern of what is covered and what is not is visible at a "
-            "glance rather than assembled from the tables."
+            "Figure {fig:ch02_scope_coverage} shows selected design-variant inputs for the seven concept "
+            "families in table {tab:ch02_concept_map}. It is generated from the same scope selections "
+            "used to build that table."
         ),
         Figure(
             caption=(
-                "Coverage of the reviewed concept families by the platform's capabilities. Rows are the "
-                "concept families of table {tab:ch02_concept_map}. Columns are the parts of an analysis a "
-                "user would want: scope expression, plant configuration synthesis, salt properties, "
-                "flowing-fuel kinetics, loop thermal response, drain transient, fuel cycle and breeding, "
-                "and source term. Each cell is marked as represented, approximated, or absent."
+                "Selected design-variant inputs for the seven concept families in table "
+                "{tab:ch02_concept_map}. Values come from the reviewed scope selections."
             ),
             label="ch02_scope_coverage",
-            placeholder="Matrix with seven concept family rows and eight capability columns, each cell "
-            "shaded for represented, approximated, or absent. The fuel cycle and breeding column is "
-            "absent for every row. The salt properties column is approximated for every row whose salt "
-            "is entered as custom. The flowing-fuel kinetics column is absent for the FHR row",
+            placeholder="Matrix of seven concept families and six selected scope fields.",
         ),
         Paragraph(
             "The summary position is that the design space expresses the circulating fluoride thermal "

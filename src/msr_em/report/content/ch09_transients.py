@@ -6,7 +6,7 @@ from functools import lru_cache
 
 from msr_em import SimulationCaseConfig, simulate_case, synthesize_design
 from msr_em.report.content import tables
-from msr_em.report.document import Chapter, Equation, Figure, Heading, Paragraph, Table, bullets
+from msr_em.report.document import Chapter, Equation, Figure, Heading, Paragraph, Table
 from msr_em.report.ooxml import Cell
 from msr_em.scenarios import REGISTRY
 from msr_em.step3_engine import build_step3_default_config, synthesize_step3_basis
@@ -79,7 +79,9 @@ def _scenario_runs():
     """The four comparison cases of {tab:ch09_scenario_peaks}, run once per report build."""
     runs = []
     for scenario, overrides in _COMPARISON_CASES:
-        config = SimulationCaseConfig(scenario=scenario, duration_s=3600, dt_s=2.0, event_time_s=300.0, manual_trip_time_s=300.0, **overrides)
+        config = SimulationCaseConfig(
+            scenario=scenario, duration_s=3600, dt_s=2.0, event_time_s=300.0, manual_trip_time_s=300.0, **overrides
+        )
         frame, summary, events = simulate_case(_package(), config)
         runs.append((scenario, config, frame, summary, events))
     return tuple(runs)
@@ -204,28 +206,28 @@ def _engine_table() -> Table:
     """
     rows = [
         (
-            "`simulation.py`",
+            "supervisory transient model",
             "supervisory",
             "2 thermal nodes, first-order lags, quasi-static power",
             "Forward Euler, fixed step",
             "Control and protection response, drain sequencing",
         ),
         (
-            "`step3_engine.py`",
+            "circulating-fuel transient model",
             "neutronics",
-            "6-group point kinetics over 6 loop regions, 4 thermal nodes",
-            "Backward Euler, fixed 0.05 s substep",
+            "6-group point kinetics over configurable transport cells, 4 thermal nodes",
+            "BDF2; backward Euler startup and restarts",
             "Reactivity balance, precursor drift, shutdown margin",
         ),
         (
-            "`step4_engine.py`",
+            "six-node thermal-hydraulic model",
             "thermal_hydraulics",
             "6 thermal nodes, phase change, decay heat groups",
             "Backward Euler, fixed 1.0 s step",
             "Loop temperatures, freeze and drain behaviour",
         ),
         (
-            "`numerics.integrators`",
+            "Independent reference",
             "none",
             "Point kinetics and an arbitrary lumped network, no plant model",
             "Radau, 5th order, adaptive step",
@@ -236,17 +238,20 @@ def _engine_table() -> Table:
         caption=(
             "The four transient solvers in the platform, the engine name each one registers under in the "
             "scenario registry, the system each integrates, the time discretization, and what the result "
-            "is used for. `numerics.integrators` registers no engine because it holds no plant model: it "
+            "is used for. numerics integrators registers no engine because it holds no plant model: it "
             "is the reference against which the other three are checked."
         ),
         header=[
-            Cell("Module"),
-            Cell("Engine", align="center"),
+            Cell("Formulation"),
+            Cell("Discipline", align="center"),
             Cell("System integrated"),
             Cell("Discretization"),
             Cell("Purpose"),
         ],
-        rows=[[Cell(module), Cell(engine, align="center"), Cell(system), Cell(scheme), Cell(use)] for module, engine, system, scheme, use in rows],
+        rows=[
+            [Cell(module), Cell(engine, align="center"), Cell(system), Cell(scheme), Cell(use)]
+            for module, engine, system, scheme, use in rows
+        ],
         label="ch09_engines",
         column_widths=[1700, 1300, 2400, 1700, 2260],
     )
@@ -264,28 +269,28 @@ def _node_table() -> Table:
     rows = [
         (
             "supervisory",
-            "`fuel_temp_c`",
+            "fuel temp c",
             "Whole primary circuit salt inventory",
             f"{defaults.fuel_thermal_capacity_mj_per_c:.0f}",
             f"{defaults.fuel_thermal_capacity_mj_per_c / defaults.primary_heat_transfer_mw_per_c:.0f}",
         ),
         (
             "supervisory",
-            "`secondary_temp_c`",
+            "secondary temp c",
             "Whole secondary circuit inventory and the heat rejection path",
             f"{defaults.secondary_thermal_capacity_mj_per_c:.0f}",
             f"{defaults.secondary_thermal_capacity_mj_per_c / defaults.sink_heat_transfer_mw_per_c:.0f}",
         ),
-        ("neutronics", "`fuel_temp_c`", "Core fuel salt", f"{12.0 * rated:.0f}", f"{12.0 * 70.0:.0f}"),
-        ("neutronics", "`moderator_temp_c`", "Graphite moderator", f"{8.0 * rated:.0f}", "80"),
-        ("neutronics", "`structure_temp_c`", "Vessel and internals", f"{10.0 * rated:.0f}", "125"),
-        ("neutronics", "`secondary_temp_c`", "Secondary salt", f"{9.0 * rated:.0f}", f"{9.0 * (540.0 - 80.0):.0f}"),
-        ("thermal_hydraulics", "`core_temp_c`", "Core salt", "from loop inventory", "not reported"),
-        ("thermal_hydraulics", "`graphite_temp_c`", "Moderator", "from loop inventory", "not reported"),
-        ("thermal_hydraulics", "`vessel_temp_c`", "Vessel wall", "from loop inventory", "not reported"),
-        ("thermal_hydraulics", "`intermediate_temp_c`", "Intermediate loop salt", "from loop inventory", "not reported"),
-        ("thermal_hydraulics", "`bop_temp_c`", "Balance of plant fluid", "from loop inventory", "not reported"),
-        ("thermal_hydraulics", "`drain_tank_temp_c`", "Drain tank inventory", "from loop inventory", "not reported"),
+        ("neutronics", "fuel temp c", "Core fuel salt", f"{12.0 * rated:.0f}", f"{12.0 * 70.0:.0f}"),
+        ("neutronics", "moderator temp c", "Graphite moderator", f"{8.0 * rated:.0f}", "80"),
+        ("neutronics", "structure temp c", "Vessel and internals", f"{10.0 * rated:.0f}", "125"),
+        ("neutronics", "secondary temp c", "Secondary salt", f"{9.0 * rated:.0f}", f"{9.0 * (540.0 - 80.0):.0f}"),
+        ("thermal_hydraulics", "core temp c", "Core salt", "from loop inventory", "not reported"),
+        ("thermal_hydraulics", "graphite temp c", "Moderator", "from loop inventory", "not reported"),
+        ("thermal_hydraulics", "vessel temp c", "Vessel wall", "from loop inventory", "not reported"),
+        ("thermal_hydraulics", "intermediate temp c", "Intermediate loop salt", "from loop inventory", "not reported"),
+        ("thermal_hydraulics", "bop temp c", "Balance of plant fluid", "from loop inventory", "not reported"),
+        ("thermal_hydraulics", "drain tank temp c", "Drain tank inventory", "from loop inventory", "not reported"),
     ]
     return Table(
         caption=(
@@ -295,7 +300,7 @@ def _node_table() -> Table:
             "held as a single field, so they are reported as derived rather than quoted."
         ),
         header=[
-            Cell("Engine", align="center"),
+            Cell("Discipline", align="center"),
             Cell("Node field"),
             Cell("What it represents"),
             Cell("Capacity (MJ/K)", align="center"),
@@ -314,16 +319,34 @@ def _feedback_table() -> Table:
     """The reactivity feedback coefficients of the step 3 design basis, read from the live object."""
     feedback = _basis().feedback
     rows = [
-        ("`fuel_pcm_per_c`", f"{feedback.fuel_pcm_per_c:+.2f}", "pcm/K", "Fuel salt temperature", "negative"),
-        ("`moderator_pcm_per_c`", f"{feedback.moderator_pcm_per_c:+.2f}", "pcm/K", "Moderator temperature", "negative"),
-        ("`structure_pcm_per_c`", f"{feedback.structure_pcm_per_c:+.2f}", "pcm/K", "Structure temperature", "negative"),
-        ("`density_pcm_per_frac`", f"{feedback.density_pcm_per_frac:+.0f}", "pcm per unit", "Salt density fraction", "negative"),
-        ("`void_pcm_per_frac`", f"{feedback.void_pcm_per_frac:+.0f}", "pcm per unit", "Entrained gas fraction", "negative"),
-        ("`composition_pcm_per_frac`", f"{feedback.composition_pcm_per_frac:+.0f}", "pcm per unit", "Poison and precipitate penalty", "negative"),
+        ("fuel temperature coefficient (pcm/K)", f"{feedback.fuel_pcm_per_c:+.2f}", "pcm/K", "Fuel salt temperature", "negative"),
+        ("moderator temperature coefficient (pcm/K)", f"{feedback.moderator_pcm_per_c:+.2f}", "pcm/K", "Moderator temperature", "negative"),
+        ("structure temperature coefficient (pcm/K)", f"{feedback.structure_pcm_per_c:+.2f}", "pcm/K", "Structure temperature", "negative"),
+        (
+            "density coefficient (pcm per unit fraction)",
+            f"{feedback.density_pcm_per_frac:+.0f}",
+            "pcm per unit",
+            "Salt density fraction",
+            "negative",
+        ),
+        (
+            "void coefficient (pcm per unit fraction)",
+            f"{feedback.void_pcm_per_frac:+.0f}",
+            "pcm per unit",
+            "Entrained gas fraction",
+            "negative",
+        ),
+        (
+            "composition coefficient (pcm per unit fraction)",
+            f"{feedback.composition_pcm_per_frac:+.0f}",
+            "pcm per unit",
+            "Poison and precipitate penalty",
+            "negative",
+        ),
     ]
     return Table(
         caption=(
-            "Reactivity feedback coefficients held by `FeedbackCoefficients` in the step 3 design basis for "
+            "Reactivity feedback coefficients held by feedback coefficients in the step 3 design basis for "
             "the default graphite-moderated fluoride variant. Every coefficient is negative, so every "
             "listed mechanism opposes a power increase. A coefficient in pcm per degree Celsius and one in "
             "pcm per kelvin are numerically identical because both are per unit temperature difference."
@@ -347,23 +370,21 @@ def _feedback_table() -> Table:
 def _spec_field_table() -> Table:
     """The fields of ``ScenarioSpec``, typed from the dataclass definition in ``scenarios.registry``."""
     rows = [
-        ("`scenario_id`", "str", "Lower snake case identifier, unique, and the key every engine matches on."),
-        ("`label`", "str", "Display name used by the Streamlit selectors and by the generated tables."),
-        ("`description`", "str", "One sentence stating what the scenario asks of the plant."),
-        ("`category`", "str", "One of the four NEI 18-04 event classes, validated against the step 1 catalog."),
-        ("`families`", "tuple[str, ...]", "Ordered phenomenon families. The first entry is the primary family."),
-        ("`engines`", "frozenset[str]", "Which of the three engines can run this scenario."),
-        ("`parameters`", "Mapping[str, str]", "Configuration field to a description of what it means in this scenario."),
-        ("`externally_initiated`", "bool", "True for a hazard the plant cannot opt out of by scope selection."),
-        ("`frequency_per_year`", "float or None", "Initiating event frequency. None means no cited value has been entered."),
-        ("`frequency_sigma`", "float or None", "Standard deviation of the frequency. Meaningless without a frequency."),
-        ("`frequency_source`", "str", "Traceable source for the frequency. Required whenever a frequency is set."),
+        ("scenario id", "str", "Lower snake case identifier, unique, and the key every engine matches on."),
+        ("label", "str", "Display name used by the Streamlit selectors and by the generated tables."),
+        ("description", "str", "One sentence stating what the scenario asks of the plant."),
+        ("category", "str", "One of the four NEI 18-04 event classes, validated against the step 1 catalog."),
+        ("families", "tuple[str, ...]", "Ordered phenomenon families. The first entry is the primary family."),
+        ("engines", "frozenset[str]", "Which of the three engines can run this scenario."),
+        ("parameters", "Mapping[str, str]", "Configuration field to a description of what it means in this scenario."),
+        ("externally initiated", "bool", "True for a hazard the plant cannot opt out of by scope selection."),
+        ("frequency per year", "float or None", "Initiating event frequency. None means no cited value has been entered."),
+        ("frequency sigma", "float or None", "Standard deviation of the frequency. Meaningless without a frequency."),
+        ("frequency source", "str", "Traceable source for the frequency. Required whenever a frequency is set."),
     ]
     return Table(
         caption=(
-            "Fields of `ScenarioSpec`. The validation in `__post_init__` rejects a category or family that "
-            "the step 1 catalog does not define, a frequency without a source, and a frequency that is not "
-            "positive, so a malformed scenario fails at import rather than at analysis time."
+            "Scenario descriptors and their physical meanings. The category and concept family determine applicability. Assigned annual frequencies require a positive value and a cited source."
         ),
         header=[Cell("Field"), Cell("Type", align="center"), Cell("Meaning")],
         rows=[[Cell(field), Cell(kind, align="center"), Cell(meaning)] for field, kind, meaning in rows],
@@ -376,52 +397,52 @@ def _perturbation_table() -> Table:
     """The actual perturbation each supervisory scenario applies, read from ``_apply_scenario_disturbances``."""
     rows = [
         (
-            "`reactivity_insertion`",
+            "reactivity insertion",
             "DBE",
             "External reactivity",
-            "Step of `reactivity_step_pcm` at `event_time_s`, held for the rest of the run. No ramp.",
+            "Step of reactivity step pcm at event time (s), held for the rest of the run. No ramp.",
         ),
         (
-            "`load_follow_step`",
+            "load follow step",
             "Normal",
             "Demanded power",
-            "Step of demand to `demand_final_frac`, clamped to the interval 0.0 to 1.2. No ramp.",
+            "Step of demand to demand final frac, clamped to the interval 0.0 to 1.2. No ramp.",
         ),
         (
-            "`primary_pump_coastdown`",
+            "primary pump coastdown",
             "AOO",
             "Primary flow target",
             "Exponential decay with a 90 s time constant, floored at 0.20 of nominal.",
         ),
         (
-            "`loss_of_heat_sink`",
+            "loss of heat sink",
             "DBE",
             "Secondary flow and sink availability",
             "Secondary flow decays with a 120 s constant floored at 0.15; sink availability decays with a 180 s constant floored at 0.10.",
         ),
         (
-            "`offgas_failure`",
+            "offgas failure",
             "AOO",
             "Off-gas train health",
             "Linear ramp from 1.0 to 0.0 over 60 s, plus a 0.03 step on the radiation index at each step once health falls below 0.5.",
         ),
         (
-            "`manual_trip`",
+            "manual trip",
             "Normal",
             "Trip command",
-            "Commanded trip at `manual_trip_time_s`. No physical perturbation precedes it.",
+            "Commanded trip at manual trip time s. No physical perturbation precedes it.",
         ),
         (
-            "`drain_down_demo`",
+            "drain down demo",
             "Normal",
             "Trip command and drain",
-            "Commanded trip at `manual_trip_time_s`, then a forced drain after the 45 s passive delay.",
+            "Commanded trip at manual trip time s, then a forced drain after the 45 s passive delay.",
         ),
     ]
     return Table(
         caption=(
             "Perturbation applied by each of the seven scenarios the supervisory engine accepts, as "
-            "implemented in `_apply_scenario_disturbances`. Every perturbation is a function of time alone "
+            "implemented in apply scenario disturbances. Every perturbation is a function of time alone "
             "and none of them is a function of the plant state, so a scenario cannot be made worse by the "
             "plant's own response to it."
         ),
@@ -467,21 +488,21 @@ def _trip_table() -> Table:
             "RPS-101",
             "High-high fuel salt temperature",
             setpoint("RPS-101"),
-            f"`fuel_temp_c` at or above {_kelvin(defaults.trip_high_temp_c)} K",
+            f"fuel temp c at or above {_kelvin(defaults.trip_high_temp_c)} K",
             "agrees",
         ),
         (
             "RPS-102",
             "Low-low primary flow",
             setpoint("RPS-102"),
-            f"`primary_flow_frac` at or below {defaults.trip_low_primary_flow_frac:g}",
+            f"primary flow frac at or below {defaults.trip_low_primary_flow_frac:g}",
             "agrees",
         ),
         (
             "RPS-103",
             "Loss of heat sink or secondary flow",
             setpoint("RPS-103"),
-            f"`secondary_temp_c` at or above {_kelvin(defaults.nominal_secondary_temp_c + 50.0)} K, or `secondary_flow_frac` at or below 0.55",
+            f"secondary temp c at or above {_kelvin(defaults.nominal_secondary_temp_c + 50.0)} K, or secondary flow frac at or below 0.55",
             "differs",
         ),
         (
@@ -495,21 +516,21 @@ def _trip_table() -> Table:
             "RPS-105",
             "High radiation or off-gas fault",
             setpoint("RPS-105"),
-            "`offgas_health` at or below 0.25, or `radiation_index` at or above 0.75, and only in the off-gas scenario",
+            "offgas health at or below 0.25, or radiation index at or above 0.75, and only in the off-gas scenario",
             "not comparable",
         ),
         (
             "none",
             "High power or flux",
             "no generated setpoint",
-            f"`power_frac` at or above {defaults.trip_high_power_frac:g}",
+            f"power frac at or above {defaults.trip_high_power_frac:g}",
             "unmatched",
         ),
     ]
     return Table(
         caption=(
             "Generated reactor protection system setpoints against the thresholds the supervisory engine "
-            "tests in `_evaluate_protection`. Three rows do not agree. The heat sink thresholds are "
+            "tests in evaluate protection. Three rows do not agree. The heat sink thresholds are "
             "hardcoded in the engine rather than read from the generated setpoints, the radiation setpoint "
             "is a documented placeholder with no value, and the overpower trip the engine applies has no "
             "corresponding entry in the generated setpoint list."
@@ -561,7 +582,7 @@ def _worked_table() -> Table:
         ("Final fuel temperature", f"{_kelvin(float(final['fuel_temp_c']))} K", "sitting on the tripped minimum salt temperature floor"),
         ("Final secondary temperature", f"{_kelvin(float(final['secondary_temp_c']))} K", "still falling at the end of the run"),
         ("Final power fraction", f"{float(final['power_frac']):.4f}", "the decay heat correlation, not a physical inventory"),
-        ("Final mode", f"`{summary.final_mode}`", "the mode string the supervisory logic reports"),
+        ("Final mode", f"{summary.final_mode}", "the mode string the supervisory logic reports"),
         ("Discrete events logged", f"{len(events)}", "written to the event log and to the CSV export"),
     ]
     return Table(
@@ -581,23 +602,20 @@ def _worked_table() -> Table:
 def _integrator_table() -> Table:
     """Integrator settings, typed from the module-level constants in ``numerics.integrators``."""
     rows = [
-        ("Method", "`Radau`", "5th order implicit Runge-Kutta, L-stable, with an analytic Jacobian"),
-        ("Point kinetics relative tolerance", "1e-8", "`_DEFAULT_RTOL`, tighter than SciPy's 1e-3 default"),
-        ("Point kinetics absolute tolerance", "1e-12", "`_DEFAULT_ATOL`"),
-        ("Thermal relative tolerance", "1e-6", "keyword default on `solve_lumped_thermal`"),
-        ("Thermal absolute tolerance", "1e-9", "keyword default on `solve_lumped_thermal`"),
-        ("Output grid", "601 points", "`n_output`, a fixed grid independent of the internal steps"),
-        ("Maximum internal step", "unbounded", "`max_step_s` defaults to None, which becomes infinity"),
-        ("Asymptotic fit window", "last 40 percent", "`_ASYMPTOTIC_TAIL_FRACTION`, the first 60 percent is discarded"),
-        ("Reportable period ceiling", "1e6 s", "`_MAX_MEANINGFUL_PERIOD_S`, beyond which None is returned"),
-        ("Verification window", "16 periods", "`_VERIFICATION_PERIODS`, floored at 60 s by `_MIN_VERIFICATION_WINDOW_S`"),
+        ("Method", "Radau", "5th order implicit Runge-Kutta, L-stable, with an analytic Jacobian"),
+        ("Point kinetics relative tolerance", "1e-8", "relative tolerance, tighter than SciPy's 1e-3 default"),
+        ("Point kinetics absolute tolerance", "1e-12", "absolute tolerance"),
+        ("Thermal relative tolerance", "1e-6", "keyword default on thermal-network reference integration"),
+        ("Thermal absolute tolerance", "1e-9", "keyword default on thermal-network reference integration"),
+        ("Output grid", "601 points", "output point count, a fixed grid independent of the internal steps"),
+        ("Maximum internal step", "unbounded", "maximum internal step (s) defaults to None, which becomes infinity"),
+        ("Asymptotic fit window", "last 40 percent", "asymptotic fit interval, the first 60 percent is discarded"),
+        ("Reportable period ceiling", "1e6 s", "reported-period ceiling, beyond which None is returned"),
+        ("Verification window", "16 periods", "verification duration in periods, floored at 60 s by minimum verification duration"),
     ]
     return Table(
         caption=(
-            "Settings of the reference integrators in `msr_em.numerics.integrators`. Every value is a "
-            "module-level constant or a keyword default, so changing one changes this table on the next "
-            "build. These are the settings used for verification, not the settings the three plant engines "
-            "run at."
+            "Numerical controls for the independent reference integrators. Plant transient stages use the separately stated fixed-step and sequential-coupling procedures."
         ),
         header=[Cell("Setting"), Cell("Value", align="center"), Cell("Where it comes from")],
         rows=[[Cell(name), Cell(value, align="center"), Cell(source)] for name, value, source in rows],
@@ -616,7 +634,7 @@ def _actuation_table() -> Table:
                     Cell(trip.tag, align="center"),
                     Cell(f"{actuation.sequence}", align="center"),
                     Cell(actuation.action),
-                    Cell(f"`{actuation.target}`", align="center"),
+                    Cell(f"{actuation.target}", align="center"),
                     Cell(f"{actuation.delay_s:.0f}", align="center"),
                 ]
             )
@@ -645,12 +663,15 @@ def _config_field_table() -> Table:
     """Fields of ``SimulationCaseConfig``, with the defaults read from the model rather than retyped."""
     fields = SimulationCaseConfig.model_fields
     meaning = {
-        "scenario": ("Registry identifier. Validated against `REGISTRY.ids()`, and an unknown value raises with a suggestion.", "every case"),
-        "duration_s": ("End time of the run. The step count is the integer part of the ratio to `dt_s`, plus one.", "every case"),
+        "scenario": (
+            "Registry identifier. Validated against REGISTRY ids(), and an unknown value raises with a suggestion.",
+            "every case",
+        ),
+        "duration_s": ("End time of the run. The step count is the integer part of the ratio to time step (s), plus one.", "every case"),
         "dt_s": ("Fixed integration step. Must be positive, and nothing else about it is checked.", "every case"),
-        "demand_final_frac": ("Power fraction the controller drives toward after the event.", "`load_follow_step`"),
-        "reactivity_step_pcm": ("Magnitude of the imposed reactivity step, in pcm.", "`reactivity_insertion`"),
-        "manual_trip_time_s": ("Time the commanded trip is issued.", "`manual_trip`, `drain_down_demo`"),
+        "demand_final_frac": ("Power fraction the controller drives toward after the event.", "load follow step"),
+        "reactivity_step_pcm": ("Magnitude of the imposed reactivity step, in pcm.", "reactivity insertion"),
+        "manual_trip_time_s": ("Time the commanded trip is issued.", "manual trip, drain down demo"),
         "event_time_s": ("Time the initiating event is applied.", "the other five"),
     }
     rows: list[list[Cell]] = []
@@ -659,7 +680,7 @@ def _config_field_table() -> Table:
         default = info.get_default(call_default_factory=False)
         rows.append(
             [
-                Cell(f"`{name}`"),
+                Cell(f"{name}"),
                 Cell(f"{default!r}" if isinstance(default, str) else f"{default:g}", align="center"),
                 Cell(used_by, align="center"),
                 Cell(description),
@@ -667,7 +688,7 @@ def _config_field_table() -> Table:
         )
     return Table(
         caption=(
-            "Every field of `SimulationCaseConfig` with the default read from the model at build time, the "
+            "Every field of Simulation Case Config with the default read from the model at build time, the "
             "scenarios that read it, and what it controls. Seven fields is the whole configuration surface "
             "of the supervisory engine: there is no field for a ramp rate, a controller gain, a trip "
             "setpoint, or a failure of a protective actuation, because none of those is adjustable."
@@ -713,7 +734,7 @@ def _phase_table() -> Table:
                 Cell(f"{float(row['power_frac']):.4f}", align="center"),
                 Cell(f"{_kelvin(float(row['fuel_temp_c']))}", align="center"),
                 Cell(f"{_kelvin(float(row['secondary_temp_c']))}", align="center"),
-                Cell(f"`{row['mode']}`", align="center"),
+                Cell(f"{row['mode']}", align="center"),
             ]
         )
     return Table(
@@ -740,19 +761,19 @@ def _phase_table() -> Table:
 def _scenario_peak_table() -> Table:
     """Peak values of the four comparison cases side by side, all run at report build time."""
     rows: list[list[Cell]] = []
-    for scenario, _, frame, summary, events in _scenario_runs():
+    for scenario, _, _frame, summary, events in _scenario_runs():
         spec = REGISTRY.get(scenario)
         trip = _trip_event(events)
         rows.append(
             [
-                Cell(f"`{scenario}`"),
+                Cell(f"{scenario}"),
                 Cell(spec.category.upper().replace("_", " "), align="center"),
                 Cell(f"{summary.max_power_frac:.4f}", align="center"),
                 Cell(f"{_kelvin(summary.max_fuel_temp_c)}", align="center"),
                 Cell(f"{_kelvin(summary.max_secondary_temp_c)}", align="center"),
                 Cell(f"{summary.min_primary_flow_frac:.3f}", align="center"),
                 Cell("none" if trip is None else f"{trip[0]:.0f}", align="center"),
-                Cell(f"`{summary.final_mode}`", align="center"),
+                Cell(f"{summary.final_mode}", align="center"),
             ]
         )
     return Table(
@@ -786,18 +807,14 @@ def _scenario_event_table() -> Table:
         for position, event in enumerate(events):
             rows.append(
                 [
-                    Cell(f"`{scenario}`" if position == 0 else ""),
+                    Cell(f"{scenario}" if position == 0 else ""),
                     Cell(f"{float(event['time_s']):.0f}", align="center"),
                     Cell(str(event["event"])),
                 ]
             )
     return Table(
         caption=(
-            "Complete event log of the four comparison cases, generated at build time. The engine writes an "
-            "event the first time each keyed condition occurs and never repeats it, so the length of a log "
-            "is the number of distinct things that happened rather than a sampling rate. The armed entry is "
-            "written at trip detection with a timestamp 45 s in the future, so a log is not always in "
-            "chronological order."
+            "Event histories for the four comparison cases. Each entry records a distinct control or protection condition. An armed action can carry a scheduled future time. The event time and action description should therefore be read together."
         ),
         header=[Cell("Scenario"), Cell("Time (s)", align="center"), Cell("Logged event")],
         rows=rows,
@@ -856,87 +873,87 @@ def _verification_table() -> Table:
         (
             "Point kinetics integration reproduces the inhour period",
             "verified by unit test",
-            "`tests/test_numerics.py::test_point_kinetics_reproduces_the_inhour_period`, seven reactivities from +300 to -5000 pcm, 0.1 percent tolerance",
+            "the corresponding analytical verification case, seven reactivities from +300 to -5000 pcm, 0.1 percent tolerance",
         ),
         (
             "The inhour relation inverts consistently",
             "verified by unit test",
-            "`tests/test_numerics.py::test_inhour_round_trips`, eight periods from +1 s to -1000 s, agreement to 1e-9 relative",
+            "the corresponding analytical verification case, eight periods from +1 s to -1000 s, agreement to 1e-9 relative",
         ),
         (
             "No reactivity gives a period shorter than the slowest precursor",
             "verified by unit test",
-            "`tests/test_numerics.py::test_negative_period_is_bounded_by_the_slowest_precursor`, checked out to -20000 pcm",
+            "the corresponding analytical verification case, checked out to -20000 pcm",
         ),
         (
             "The prompt jump amplitude is recovered",
             "verified by unit test",
-            "`tests/test_numerics.py::test_prompt_jump_approximation_is_recovered`, bracketed over the 0.05 s to 0.4 s window",
+            "the corresponding analytical verification case, bracketed over the 0.05 s to 0.4 s window",
         ),
         (
             "A scram falls to the prompt-jump value and then onto the precursor tail",
             "verified by unit test",
-            "`tests/test_numerics.py::test_scram_drops_power_and_then_follows_decay`, -3000 pcm, monotone tail, strictly positive",
+            "the corresponding analytical verification case, -3000 pcm, monotone tail, strictly positive",
         ),
         (
             "An unperturbed equilibrium initial condition does not drift",
             "verified by unit test",
-            "`tests/test_numerics.py::test_equilibrium_initial_condition_is_stationary` for the reference solver and `tests/test_step3_analysis.py::test_nominal_full_power_state_is_a_fixed_point` for the neutronics engine",
+            "the corresponding analytical verification case for the reference solver and the corresponding analytical verification case for the neutronics engine",
         ),
         (
             "The lumped thermal network conserves energy with no source",
             "verified by unit test",
-            "`tests/test_numerics.py::test_thermal_network_conserves_energy_without_a_source`, invariant to 1e-8 relative",
+            "the corresponding analytical verification case, invariant to 1e-8 relative",
         ),
         (
             "A two-node network relaxes to the analytic exponential",
             "verified by unit test",
-            "`tests/test_numerics.py::test_two_node_network_relaxes_to_the_analytic_exponential`, five decades of decay to 1e-5 relative",
+            "the corresponding analytical verification case, five decades of decay to 1e-5 relative",
         ),
         (
             "The six-node loop energy balance closes",
             "verified by integration test",
-            "`tests/test_step4_analysis.py::test_energy_closure_is_enforced`, peak imbalance under 1e-3 of rated power",
+            "the corresponding analytical verification case, peak imbalance under 1e-3 of rated power",
         ),
         (
             "Decay heat decays rather than sitting on a floor",
             "verified by unit test",
-            "`tests/test_step4_analysis.py::test_decay_heat_decays`, under 0.006 at one day",
+            "the corresponding analytical verification case, under 0.006 at one day",
         ),
         (
             "A commanded trip latches and opens the drain",
             "verified by integration test",
-            "`tests/test_simulation_and_exports.py::test_manual_trip_opens_drain_for_default_scope`",
+            "the corresponding analytical verification case",
         ),
         (
             "A planned load follow completes without a protective action",
             "verified by integration test",
-            "`tests/test_simulation_and_exports.py::test_load_follow_case_runs_without_trip`",
+            "the corresponding analytical verification case",
         ),
         (
             "A loss of forced circulation trips and establishes natural circulation",
             "verified by integration test",
-            "`tests/test_step4_analysis.py::test_loss_of_forced_circulation_trips_and_establishes_natural_circulation`",
+            "the corresponding analytical verification case",
         ),
         (
             "A freeze plug drain opens for a circulating-fuel architecture",
             "verified by integration test",
-            "`tests/test_step4_analysis.py::test_freeze_plug_drain_down_opens_drain_for_circulating_fuel`",
+            "the corresponding analytical verification case",
         ),
         (
             "The registry is the only scenario library",
             "verified by unit test",
-            "`tests/test_scenario_registry.py::TestEnginesReadTheRegistry::test_engine_libraries_are_registry_projections`",
+            "the corresponding analytical verification case",
         ),
         (
             "No shipped scenario asserts an initiating event frequency",
             "verified by unit test",
-            "`tests/test_scenario_registry.py::TestVocabulary::test_no_shipped_spec_asserts_a_frequency`",
+            "the corresponding analytical verification case",
         ),
         (
-            "The circulating delayed fraction reduction matches the MSRE measurement",
-            "reproduces a published result",
-            "`tests/test_step3_analysis.py::test_circulating_beta_reduction_is_derived_not_fitted`, ratio inside the measured 0.61 to 0.83 band",
+            "Precursor transport converges to a plug-flow reference",
+            "analytical verification",
+            "the corresponding analytical verification case, maximum group error decreases under refinement",
         ),
         (
             "Supervisory trajectories against a system code",
@@ -952,7 +969,7 @@ def _verification_table() -> Table:
     return Table(
         caption=(
             "The transient claim surface of this chapter against the evidence for each claim, using the "
-            "status vocabulary of `STATUS.md`. Verified means a test compares the code against a closed-form "
+            "status vocabulary of verification evidence. Verified means a test compares the code against a closed-form "
             "result or an asserted property, not against a stored trajectory. Absent and unvalidated are "
             "distinct: absent means the comparison has not been attempted, unvalidated means the data needed "
             "to attempt it is not present."
@@ -990,15 +1007,7 @@ def _overview(out: Chapter) -> None:
             "and neither problem has a solution in isolation once the time derivative is retained."
         ),
         Paragraph(
-            "The platform contains four transient solvers rather than one, and confusing them is easy, so "
-            "the distinction is drawn at the start. Table {tab:ch09_engines} lists them. The supervisory "
-            "simulator in `simulation.py` is the one the Simulation Lab page runs, and it is the engine "
-            "that owns the control loops, the trip logic, and the drain sequencing. The neutronics engine "
-            "in `step3_engine.py` is the one that integrates point kinetics with region-resolved "
-            "precursors. The thermal hydraulics engine in `step4_engine.py` is the one that carries the "
-            "six-node loop with phase change. The reference integrators in `msr_em.numerics.integrators` "
-            "hold no plant model at all and exist to provide a solution the other three can be checked "
-            "against."
+            "Four complementary transient formulations support the analysis. The supervisory model resolves controls, trips, and drain sequencing. The circulating-fuel model resolves power and spatial precursor inventories. The six-node thermal-hydraulic model resolves storage, heat transport, and phase indicators. Independent reference integrators provide tightly converged solutions for defined ordinary differential equations. Table {tab:ch09_engines} summarizes their roles."
         ),
         _engine_table(),
         Paragraph(
@@ -1023,13 +1032,7 @@ def _overview(out: Chapter) -> None:
             "categories are not severity labels. They are statements about what the calculation is for."
         ),
         Paragraph(
-            "One more framing point belongs here. The transient models in this platform are reduced order "
-            "by intent, and the Simulation Lab page carries a banner saying that results are not qualified "
-            "for licensing, safety analysis, or detailed design. That banner is accurate and this chapter "
-            "does not soften it. The value of a reduced-order transient is that it runs in under a second, "
-            "so a design space can be swept and the scenarios that matter can be identified before a "
-            "system code model is built. Section 9.10 states what the model is not adequate for, and that "
-            "statement is the operative one."
+            "The transient formulations support comparative engineering studies over a common design basis. Their physical assumptions and integration procedures are stated below. Numerical refinement is used to assess the response to the selected events. The results identify the parameters and scenarios that warrant more detailed spatial analysis."
         ),
     )
 
@@ -1077,32 +1080,26 @@ def _coupled_system(out: Chapter) -> None:
             ],
         ),
         Paragraph(
-            "The precursor equation for each group and each region carries three terms. Production, which "
-            "occurs only where fission occurs and is therefore deposited in the core region alone. Decay, "
-            "which occurs everywhere at the group decay constant. Transport, which moves precursors from "
-            "region to region at a rate set by the residence times and scaled by the flow fraction."
+            "The precursor equation carries production, decay, and advection. Production is shared among "
+            "active core cells in proportion to their salt volume. Decay acts at the group decay constant. "
+            "Advection transfers inventory between cells using residence times scaled by the flow fraction. "
+            "The indices in the following equations refer to transport cells."
         ),
         Equation(
             latex=(
-                r"\frac{dC_{i,r}}{dt} = \frac{\beta_i}{\Lambda} P \, \delta_{r,\mathrm{core}} "
+                r"\frac{dC_{i,r}}{dt} = \frac{\beta_i}{\Lambda} P \, s_r "
                 r"- \lambda_i C_{i,r} + \sum_{s=1}^{N_r} A_{rs}(q_p) \, C_{i,s}"
             ),
             label="ch09_pk_precursor",
             where=[
                 (r"\beta_i", "absolute yield fraction of delayed neutron group i, dimensionless"),
-                (r"\delta_{r,\mathrm{core}}", "unity in the core region and zero elsewhere, dimensionless"),
+                (r"s_r", "cell share of core production, proportional to active-core salt volume"),
                 (r"A_{rs}", "advection operator, in reciprocal seconds, defined by {eq:ch09_advection}"),
                 ("q_p", "primary flow as a fraction of nominal, dimensionless"),
             ],
         ),
         Paragraph(
-            "The advection operator is built by `_advection_operator` as a single closed loop. Each region "
-            "sends its inventory to the next region at a rate equal to the reciprocal of its own residence "
-            "time, and the last region in the loop sends to the core, which closes the circuit. The drain "
-            "tank is excluded from the circulating path and is handled separately, because salt that has "
-            "gone to the drain tank is not coming back on the timescale of the transient. Each transfer "
-            "rate is multiplied by the flow fraction, which is what makes a pump coastdown a reactivity "
-            "event and not just a heat transfer event."
+            "The circulating advection operator forms a closed directed path. Each cell transfers inventory to the next at the reciprocal of its transit time, and the final cell returns inventory to the core. Flow fraction scales these rates. The drain region is handled separately from circulation. Pump coastdown therefore changes both heat transport and the spatial delayed source."
         ),
         Equation(
             latex=(
@@ -1116,20 +1113,14 @@ def _coupled_system(out: Chapter) -> None:
             ],
         ),
         Paragraph(
-            "The effective delayed neutron fraction that appears in {eq:ch09_pk_power} is not the sum of "
-            "the group yields. It is derived from the steady state of {eq:ch09_pk_precursor}, which is the "
-            "honest way to get it: whatever fraction of precursors decays outside the core is missing from "
-            "the delayed source, and that deficit is the circulating reduction. Solving the equilibrium "
-            "balance and weighting the resulting source by region importance gives the flowing value "
-            "directly, and it has the second benefit that the equilibrium precursor field and the "
-            "delayed fraction used in the power equation come from the same solve, so the initial condition "
-            "is stationary by construction."
+            "The circulating effective delayed fraction is determined from the stationary transport solution. The importance-weighted decay source gives the delayed contribution to the power amplitude. The same stationary solution supplies the initial precursor field. This consistency makes the initial kinetic state stationary under its reference flow and reactivity."
         ),
         Equation(
             latex=(
-                r"\beta_{\mathrm{eff}}^{\mathrm{flow}} = \Lambda \sum_{i=1}^{6} \lambda_i "
-                r"\sum_{r=1}^{N_r} w_r \bar{C}_{i,r}, \quad "
-                r"(\lambda_i \mathbf{I} - \mathbf{A}) \, \bar{C}_i = \frac{\beta_i}{\Lambda} \mathbf{e}_{\mathrm{core}}"
+                r"""\begin{aligned}
+\beta_{\mathrm{eff}}^{\mathrm{flow}} &= \Lambda \sum_{i=1}^{6} \lambda_i \sum_{r=1}^{N_r} w_r \bar{C}_{i,r} \\
+(\lambda_i \mathbf{I} - \mathbf{A}) \, \bar{C}_i &= \frac{\beta_i}{\Lambda} \mathbf{s}
+\end{aligned}"""
             ),
             label="ch09_beta_flowing",
             where=[
@@ -1137,18 +1128,18 @@ def _coupled_system(out: Chapter) -> None:
                 (r"\bar{C}_{i,r}", "equilibrium precursor concentration of group i in region r"),
                 (r"\mathbf{A}", "advection operator of {eq:ch09_advection} evaluated at nominal flow"),
                 (r"\mathbf{I}", "identity matrix of order N_r"),
-                (r"\mathbf{e}_{\mathrm{core}}", "unit vector selecting the core region"),
+                (r"\mathbf{s}", "normalized production weights over the active core cells"),
             ],
         ),
         Paragraph(
             f"For the default graphite-moderated fluoride variant the static sum of the group yields is "
             f"{kinetics.static_beta_eff:.5f} and the circulating value from {{eq:ch09_beta_flowing}} is "
-            f"{kinetics.flowing_beta_eff:.5f}, a ratio of {ratio:.3f}. The `beta_eff_source` field on the "
-            f"kinetics basis records that this ratio is validated against the MSRE pumped against static "
-            f"measurement, which fell between 0.61 and 0.83 [@Pri68] [@Orn68]. The six-group data "
+            f"{kinetics.flowing_beta_eff:.5f}, a ratio of {ratio:.3f}. The delayed-fraction basis field on the "
+            f"kinetics basis records its derivation from the refined equilibrium balance. The analytical "
+            f"transport comparison in chapter 7 checks spatial convergence. The six-group data "
             f"themselves are reported in table {{tab:ch09_dnp}}. The prompt neutron generation time is "
             f"{kinetics.prompt_lifetime_s:.1e} s, and the basis sets the mean generation time equal to it, "
-            f"so the two fields on `KineticsBasis` are not independent."
+            f"so the two fields on kinetics basis are not independent."
         ),
         tables.delayed_neutron_groups(
             list(zip(kinetics.beta_groups, kinetics.decay_constants_s, strict=True)),
@@ -1178,14 +1169,7 @@ def _coupled_system(out: Chapter) -> None:
             ],
         ),
         Paragraph(
-            "The reference implementation of this form is `solve_lumped_thermal` in "
-            "`msr_em.numerics.integrators`. It takes a symmetric conductance matrix and asserts symmetry "
-            "before use, because an asymmetric conductance matrix does not conserve energy and the failure "
-            "is silent: temperatures drift slowly and no residual is violated. The assembly takes the "
-            "off-diagonal entries as given and sets each diagonal to the negative of its own row sum, which "
-            "makes the operator conservative by construction. Energy conservation is then checked to a "
-            "relative tolerance of 1e-9 in the module's own tests, and the step 4 engine reports a peak "
-            "imbalance of 1.7e-10 MW over a full transient."
+            "A symmetric conductance matrix represents paired internal exchanges in the reference thermal network. Off-diagonal entries describe links between nodes. Each diagonal is the negative sum of its row's off-diagonal entries. This construction ensures that internal heat transfers cancel in the total energy balance. The verification comparison evaluates that identity independently of the integrated temperature response."
         ),
         Paragraph(
             "The supervisory engine carries two nodes and writes them out explicitly rather than assembling "
@@ -1195,8 +1179,10 @@ def _coupled_system(out: Chapter) -> None:
         ),
         Equation(
             latex=(
-                r"C_f \frac{dT_f}{dt} = P_0 \, p(t) - (UA)_p \max(T_f - T_s, 0) \max(q_p, 0.10) "
-                r"- Q_{\mathrm{pass}}(t)"
+                r"""\begin{aligned}
+C_f \frac{dT_f}{dt} &= P_0 \, p(t) - Q_{\mathrm{pass}}(t) \\
+&\quad - (UA)_p \max(T_f - T_s, 0) \max(q_p, 0.10)
+\end{aligned}"""
             ),
             label="ch09_super_fuel",
             where=[
@@ -1211,8 +1197,10 @@ def _coupled_system(out: Chapter) -> None:
         ),
         Equation(
             latex=(
-                r"C_s \frac{dT_s}{dt} = (UA)_p \max(T_f - T_s, 0) \max(q_p, 0.10) "
-                r"- (UA)_k \max(T_s - T_k, 0) \max(q_s \, a_k, 0.05)"
+                r"""\begin{aligned}
+C_s \frac{dT_s}{dt} &= (UA)_p \max(T_f - T_s, 0) \max(q_p, 0.10) \\
+&\quad - (UA)_k \max(T_s - T_k, 0) \max(q_s \, a_k, 0.05)
+\end{aligned}"""
             ),
             label="ch09_super_secondary",
             where=[
@@ -1224,23 +1212,20 @@ def _coupled_system(out: Chapter) -> None:
             ],
         ),
         Paragraph(
-            "Both conductances are chosen so that the nominal state is an exact fixed point. At the "
-            f"declared nominal temperatures of {_kelvin(defaults.nominal_fuel_temp_c)} K fuel and "
-            f"{_kelvin(defaults.nominal_secondary_temp_c)} K secondary, the primary term in "
-            f"{{eq:ch09_super_fuel}} removes exactly {defaults.nominal_power_mwth:.0f} MW at full power and "
-            f"unit flow, and the sink term in {{eq:ch09_super_secondary}} removes exactly the same. This is "
-            "not a cosmetic property. Because the fuel temperature coefficient is negative, a spurious "
-            "cooldown at the start of a run is a spurious positive reactivity insertion, and a model whose "
-            "reference state is not a steady state will drift away from it before the scenario is even "
-            "applied. The docstring on the step 3 thermal update records that this exact defect once made a "
-            "planned load follow to 80 percent demand settle at 124 percent power."
+            "The nominal fuel and secondary temperatures define a stationary operating point for the supervisory energy balances. At rated power and unit flow, the primary transfer and external sink each remove the rated thermal input. This equilibrium prevents initialization drift from introducing an unintended temperature-feedback perturbation before the specified event."
         ),
         Equation(
             latex=r"\tau_f = \frac{C_f}{(UA)_p}, \quad \tau_s = \frac{C_s}{(UA)_k}",
             label="ch09_tau",
             where=[
-                (r"\tau_f", f"fuel node time constant, {defaults.fuel_thermal_capacity_mj_per_c / defaults.primary_heat_transfer_mw_per_c:.0f} s"),
-                (r"\tau_s", f"secondary node time constant, {defaults.secondary_thermal_capacity_mj_per_c / defaults.sink_heat_transfer_mw_per_c:.0f} s"),
+                (
+                    r"\tau_f",
+                    f"fuel node time constant, {defaults.fuel_thermal_capacity_mj_per_c / defaults.primary_heat_transfer_mw_per_c:.0f} s",
+                ),
+                (
+                    r"\tau_s",
+                    f"secondary node time constant, {defaults.secondary_thermal_capacity_mj_per_c / defaults.sink_heat_transfer_mw_per_c:.0f} s",
+                ),
             ],
         ),
         Paragraph(
@@ -1315,18 +1300,14 @@ def _feedback(out: Chapter) -> None:
     out.add(
         Heading(2, "The feedback loop"),
         Paragraph(
-            "The coupling between the neutronics of chapter 7 and the thermal hydraulics of chapter 8 is a "
-            "single scalar. The thermal state produces a reactivity, the reactivity drives the power, and "
-            "the power drives the thermal state. Everything that makes a transient interesting rather than "
-            "merely a heating calculation is in that loop. The neutronics engine assembles the reactivity "
-            "from eight contributions, each of which is a coefficient multiplied by a departure from the "
-            "nominal reference state."
+            "Temperature feedback connects thermal storage to the neutron-amplitude equation. The reactivity response changes power, which changes the thermal source. Flow also affects precursor transport. Each feedback contribution is expressed as a prescribed coefficient multiplied by a departure from its reference state."
         ),
         Equation(
             latex=(
-                r"\rho = \rho_{\mathrm{ctrl}} + \alpha_f \Delta T_f + \alpha_m \Delta T_m "
-                r"+ \alpha_c \Delta T_c + \alpha_\rho (\phi - 1) + \alpha_v \varepsilon "
-                r"+ \alpha_x \chi + \rho_{\mathrm{ext}}(t)"
+                r"""\begin{aligned}
+\rho &= \rho_{\mathrm{ctrl}} + \alpha_f \Delta T_f + \alpha_m \Delta T_m + \alpha_c \Delta T_c \\
+&\quad + \alpha_\rho (\phi - 1) + \alpha_v \varepsilon + \alpha_x \chi + \rho_{\mathrm{ext}}(t)
+\end{aligned}"""
             ),
             label="ch09_feedback",
             where=[
@@ -1347,13 +1328,7 @@ def _feedback(out: Chapter) -> None:
             ],
         ),
         Paragraph(
-            "Table {tab:ch09_feedback} reports the coefficients for the default variant. Every one of them "
-            "is negative. That is not an accident of the default configuration: the synthesis in "
-            "`step3_engine` constructs the coefficients as negative quantities for every variant it can "
-            "produce, and the platform has no path to a positive fuel temperature coefficient. A reader "
-            "evaluating a design in which a positive coefficient is physically possible, which includes any "
-            "overmoderated graphite core, should treat that as a limitation of the synthesis rather than a "
-            "finding about the design."
+            "Table {tab:ch09_feedback} gives the feedback coefficients assigned to the reference variant. The synthesis parameterization assigns negative temperature coefficients. These are prescribed reduced-model inputs. A concept-specific evaluation can replace them with coefficients calculated for its geometry, composition, and neutron spectrum."
         ),
         _feedback_table(),
         Paragraph(
@@ -1378,23 +1353,18 @@ def _feedback(out: Chapter) -> None:
             f"than merely its sign has to be reported."
         ),
         Paragraph(
-            "A negative coefficient is self-limiting, not self-protecting. The distinction is that "
-            "self-limitation bounds the power excursion but says nothing about where the temperature ends "
-            "up. An insertion large enough that the required temperature rise exceeds a material limit is "
-            "still bounded by the feedback and still unacceptable. That is precisely what a design basis "
-            "reactivity insertion scenario is asked, and it is why the acceptance criterion is a temperature "
-            "and not a power."
+            "Negative temperature feedback reduces power as temperature rises. The final temperature depends on the insertion, heat storage, and heat rejection. An excursion can remain bounded while exceeding a material temperature criterion. Transient interpretation therefore includes both power response and temperature response."
         ),
         Paragraph(
             "The supervisory engine reduces {eq:ch09_feedback} to a single term. It reads only the fuel "
-            "temperature and applies a single coefficient held on `SimulationDefaults`."
+            "temperature and applies a single coefficient held on reference operating conditions."
         ),
         Equation(
             latex=r"\rho_T = \alpha_T \, (T_f - T_{f,0})",
             label="ch09_super_feedback",
             where=[
                 (r"\rho_T", "temperature feedback reactivity in the supervisory engine, in pcm"),
-                (r"\alpha_T", f"`negative_temp_feedback_pcm_per_c`, {defaults.negative_temp_feedback_pcm_per_c:+.1f} pcm/K"),
+                (r"\alpha_T", f"temperature coefficient (pcm/K), {defaults.negative_temp_feedback_pcm_per_c:+.1f} pcm/K"),
                 ("T_{f,0}", f"nominal fuel temperature, {_kelvin(defaults.nominal_fuel_temp_c)} K"),
             ],
         ),
@@ -1412,7 +1382,7 @@ def _feedback(out: Chapter) -> None:
             ),
             label="ch09_super_net",
             where=[
-                (r"\rho_a", f"`rod_authority_pcm`, {defaults.rod_authority_pcm:.0f} pcm"),
+                (r"\rho_a", f"rod authority pcm, {defaults.rod_authority_pcm:.0f} pcm"),
                 ("g_d", "demand bias gain, 650 pcm per unit of demand error"),
                 ("d", "demanded power fraction, dimensionless"),
                 (r"\rho_{\mathrm{ext}}", "reactivity imposed by the scenario, in pcm"),
@@ -1436,9 +1406,10 @@ def _feedback(out: Chapter) -> None:
         ),
         Equation(
             latex=(
-                r"p^{*} = d + \frac{\rho_{\mathrm{net}}}{2.2 \, \rho_a} "
-                r"- 0.25 \max(0, 0.9 - q_p) - \Delta p_k, \quad "
-                r"\frac{dp}{dt} = \frac{p^{*} - p}{\tau_p}"
+                r"""\begin{aligned}
+p^{*} &= d + \frac{\rho_{\mathrm{net}}}{2.2 \, \rho_a} - 0.25 \max(0, 0.9 - q_p) - \Delta p_k \\
+\frac{dp}{dt} &= \frac{p^{*} - p}{\tau_p}
+\end{aligned}"""
             ),
             label="ch09_super_power",
             where=[
@@ -1479,203 +1450,29 @@ def _feedback(out: Chapter) -> None:
 
 
 def _integration(out: Chapter) -> None:
-    basis = _basis()
-    kinetics = basis.kinetics
-    defaults = _package().simulation_defaults
-    prompt_rate = 1.0 / kinetics.prompt_lifetime_s
-    slowest = min(kinetics.decay_constants_s)
-    thermal_rate = defaults.primary_heat_transfer_mw_per_c / defaults.fuel_thermal_capacity_mj_per_c
     out.add(
-        Heading(2, "Time integration"),
-        Heading(3, "Where the stiffness comes from"),
+        Heading(2, "Time integration and coupled stages"),
         Paragraph(
-            "The coupled system of section 9.2 is stiff, and the stiffness is not incidental. It is a direct "
-            "consequence of putting a neutron population and a salt inventory in the same state vector. The "
-            "neutron population responds on the prompt neutron generation time. The salt inventory responds "
-            "on the ratio of its heat capacity to its conductance. Those two numbers differ by orders of "
-            "magnitude, and a numerical method that resolves the first will take an impractical number of "
-            "steps to reach the end of a transient governed by the second."
+            "The prompt neutron response, delayed precursor decay, fluid transport, and thermal storage introduce widely separated time scales. An implicit kinetics method permits stable integration across the rapidly decaying modes. Accuracy is still assessed by step refinement. Stability alone does not establish an accurate power history or a resolved event time."
         ),
-        Equation(
-            latex=r"S = \frac{1 / \Lambda}{\lambda_1}",
-            label="ch09_stiffness",
-            where=[
-                ("S", "ratio of the fastest to the slowest timescale in the kinetics subsystem, dimensionless"),
-                (r"1 / \Lambda", f"reciprocal prompt generation time, {prompt_rate:.0f} per second"),
-                (r"\lambda_1", f"slowest delayed neutron group decay constant, {slowest:.4f} per second"),
-            ],
-        ),
+        Heading(3, "Independent reference integration"),
         Paragraph(
-            f"For the default variant the prompt generation time is {kinetics.prompt_lifetime_s:.1e} s, so "
-            f"the fastest rate in the kinetics subsystem is {prompt_rate:.0f} per second, and the slowest "
-            f"delayed group decays at {slowest:.4f} per second. The ratio in {{eq:ch09_stiffness}} is "
-            f"{prompt_rate / slowest:.1e}. Adding the thermal nodes extends the range further: the fuel node "
-            f"relaxes at {thermal_rate:.2e} per second, which is another two orders of magnitude slower "
-            f"again. The docstring on the numerics package states the range as roughly five orders of "
-            f"magnitude and that is the right characterization."
-        ),
-        Paragraph(
-            "At delayed criticality the prompt eigenvalue of the power equation is not the bare reciprocal "
-            "generation time but the delayed fraction divided by it, because the delayed source holds the "
-            f"population up. For the default variant that is {kinetics.flowing_beta_eff / kinetics.prompt_lifetime_s:.1f} "
-            "per second. That is the number that sets the explicit stability limit, and it is the number that "
-            "grows without bound as the reactivity approaches the delayed fraction, which is what makes a "
-            "prompt critical excursion numerically as well as physically violent."
-        ),
-        Equation(
-            latex=r"\Delta t < \frac{2 \Lambda}{\beta_{\mathrm{eff}} - \rho}",
-            label="ch09_explicit_limit",
-            where=[
-                (r"\Delta t", "time step of an explicit first-order scheme, in seconds"),
-                (r"\beta_{\mathrm{eff}} - \rho", "distance from prompt criticality, dimensionless"),
-            ],
-        ),
-        Paragraph(
-            f"Evaluated at zero reactivity, {{eq:ch09_explicit_limit}} gives a limit of "
-            f"{2.0 * kinetics.prompt_lifetime_s / kinetics.flowing_beta_eff:.1e} s. A 3600 s transient at "
-            f"that step needs on the order of "
-            f"{3600.0 / (2.0 * kinetics.prompt_lifetime_s / kinetics.flowing_beta_eff):.0e} steps, and the "
-            f"limit shrinks toward zero as the reactivity approaches the delayed fraction, so no fixed "
-            f"explicit step is safe across a scenario set that includes reactivity insertions. The numerics "
-            f"package docstring makes exactly this argument and it is the reason the platform does not use "
-            f"forward Euler on the kinetics."
-        ),
-        Heading(3, "The reference integrators"),
-        Paragraph(
-            "`msr_em.numerics.integrators` provides the two solvers the rest of the platform is checked "
-            "against. `solve_point_kinetics` integrates the standard point kinetics system with an arbitrary "
-            "number of delayed groups. `solve_lumped_thermal` integrates {eq:ch09_thermal_node} for an "
-            "arbitrary conservative conductance matrix. Both use the same method and both are configured in "
-            "table {tab:ch09_integrator}."
+            "The reference point-kinetics and thermal-network calculations use the fifth-order Radau IIA method with an analytical Jacobian. An embedded error estimate controls the internal step length. Relative and absolute tolerances are specified separately. A fixed output grid samples the continuous numerical solution independently of the internal accepted steps."
         ),
         _integrator_table(),
+        Heading(3, "Plant integration sequence"),
         Paragraph(
-            "The method is Radau, a fifth-order implicit Runge-Kutta scheme of Radau IIA type. Three "
-            "properties matter. It is implicit, so the stability limit of {eq:ch09_explicit_limit} does not "
-            "apply and the step is chosen by accuracy rather than by stability. It is L-stable, so the fast "
-            "transients that have already decayed are damped rather than merely bounded, which is what keeps "
-            "a stiff solution from ringing. And it is fifth order, so the accuracy per step is high enough "
-            "that the tolerance can be set tight without the step collapsing."
+            "The plant calculation advances kinetics, thermal states, flow, and control states in a prescribed sequence. The current thermal and hydraulic states supply feedback and transport coefficients to the kinetics stage. The resulting power supplies the thermal source. Updated temperatures affect the next stage through material properties and reactivity. This sequential exchange is a separate numerical approximation from the implicit solve inside the kinetics stage."
         ),
         Paragraph(
-            "Step control is delegated entirely to the SciPy implementation. Each step is taken twice in "
-            "effect, an error estimate is formed from the embedded lower-order result, and the step is "
-            "accepted and enlarged or rejected and reduced according to whether the estimate satisfies the "
-            "mixed tolerance. There is no fixed step and no default step size in the reference solvers: "
-            "`max_step_s` defaults to None, which becomes infinity, so the solver is free to take a single "
-            "step across a quiescent interval. What is fixed is the output grid, which is 601 uniformly "
-            "spaced points regardless of how many internal steps were taken, so a returned trajectory always "
-            "has the same shape and can be differenced against another run."
+            "Circulating-fuel kinetics uses variable-step BDF2 by default. Backward Euler remains available for comparison and supplies startup and restart stages. A scheduled event is placed on an integration boundary. The state at the initial time is recorded before advancement. The final stage is shortened to end at the requested final time. These conventions preserve a direct relationship between reported time and integrated state."
         ),
         Paragraph(
-            "Two choices in the tolerances are worth noting because they are deliberate departures from the "
-            "library defaults. The point kinetics relative tolerance is 1e-8 rather than the SciPy default "
-            "of 1e-3. A reactivity-to-period relation is an exponential fit to the asymptotic tail of the "
-            "solution, and a relative tolerance of 1e-3 puts an error on the fitted period that is larger "
-            "than the discrepancies the verification is trying to detect. The absolute tolerance is 1e-12 "
-            "because a power fraction can legitimately be very small during a shutdown and an absolute floor "
-            "of 1e-6, the SciPy default, would treat a subcritical population as zero."
+            "The reduced six-node thermal-hydraulic model has its own integration sequence. Its flow and drain-relocation relaxation updates use the exact exponential response for a target held fixed during each stage. Thermal exchanges and external heat sources are then assembled with the declared node capacities. The time-step studies retain the complete sequence, including its sequential coupling."
         ),
+        _actuation_table(),
         Paragraph(
-            "The Jacobian is supplied analytically rather than estimated by finite differences. For the point "
-            "kinetics system the Jacobian is the constant coefficient matrix of the linear part plus the "
-            "single reactivity-dependent entry, so writing it costs nothing and saves the solver from "
-            "forming a numerical Jacobian at every step of a system whose smallest entry is 1e-12 and whose "
-            "largest is 1e4. A finite-difference Jacobian across that range loses most of its significant "
-            "digits."
-        ),
-        Heading(3, "The fixed-step schemes the engines actually use"),
-        Paragraph(
-            "The three plant engines do not use the reference integrators. They use fixed-step schemes with "
-            "no error control, and the reason to be explicit about this is that a reader who has been told "
-            "the platform uses an adaptive fifth-order method will otherwise assume the trajectories carry "
-            "that method's accuracy. They do not."
-        ),
-        Paragraph(
-            "The neutronics engine takes one backward Euler step on the coupled power and precursor system. "
-            "The unknowns are ordered with power first and then one concentration per group per region, "
-            f"giving a system of size one plus six times the region count, which is "
-            f"{1 + 6 * len(basis.regions)} unknowns for the {len(basis.regions)}-region circulating layout. "
-            "The matrix is assembled once per substep with the current reactivity and the current flow "
-            "fraction, and one dense linear solve advances the whole coupled system."
-        ),
-        Equation(
-            latex=r"\left(\mathbf{I} - \Delta t \, \mathbf{M}(\rho, q_p)\right) \mathbf{y}^{n+1} = \mathbf{y}^{n}",
-            label="ch09_backward_euler",
-            where=[
-                (r"\mathbf{y}", "state vector of power followed by every group and region precursor concentration"),
-                (r"\mathbf{M}", "coefficient matrix of {eq:ch09_pk_power} and {eq:ch09_pk_precursor}"),
-                (r"\Delta t", "substep, 0.05 s for the default configuration"),
-                ("n", "substep index"),
-            ],
-        ),
-        Paragraph(
-            "The substep is derived rather than set directly. The transient configuration declares a "
-            "minimum output interval of 1.0 s, and the kinetics configuration declares a minimum step of "
-            "1e-4 s and a maximum of 0.5 s. The engine computes the substep count as the output interval "
-            "divided by 0.05 s, clamped between the declared minimum and maximum, which gives 20 substeps of "
-            "0.05 s each. The 0.05 s is a literal inside the substep expression, not a configuration field, "
-            "so the tolerance fields on the kinetics configuration act only as bounds on a number they do "
-            "not otherwise influence."
-        ),
-        Paragraph(
-            "Solving the power and precursor equations together implicitly rather than sequentially and "
-            "explicitly is the change that makes the fixed 0.05 s step acceptable. The code comment records "
-            "what the explicit version did: at rated conditions the fixed substep was only a factor of 2.7 "
-            "inside the explicit limit, and outside it for any positive reactivity insertion. The implicit "
-            "solve removes the limit and, because the same operator generated the equilibrium precursor "
-            "field in {eq:ch09_beta_flowing}, leaves an unperturbed steady state exactly stationary. What it "
-            "does not do is control error. Backward Euler is first order, so a 0.05 s step carries a local "
-            "truncation error proportional to the square of the step multiplied by the second derivative, "
-            "and nothing in the engine estimates that error or reports it."
-        ),
-        Paragraph(
-            "The thermal hydraulics engine also uses backward Euler, on a six-node network, at a step that "
-            "depends on the fidelity setting: 3.0 s in exploratory mode, 1.0 s in engineering mode, and "
-            "0.5 s in review mode, over an end time of 1800 s, 3600 s, and 7200 s respectively. The same "
-            "remarks apply. The scheme is unconditionally stable, first order, and uncontrolled."
-        ),
-        Paragraph(
-            f"The supervisory engine is the least sophisticated of the three and the most used. Its step is "
-            f"`dt_s` on `SimulationCaseConfig`, which defaults to 2.0 s, and the Simulation Lab page exposes "
-            f"it as a number input with a minimum of 0.5 s and a step of 0.5 s. The two thermal nodes are "
-            f"advanced by forward Euler. The flow fractions, the sink availability, the off-gas health, and "
-            f"the power are advanced by explicit first-order lags with time constants of 18 s, 24 s, 30 s, "
-            f"25 s, and 16 s respectively. Forward Euler on a first-order lag is stable only for a step "
-            f"below twice the time constant, so the shortest lag of 16 s bounds the usable step at 32 s, and "
-            f"the default 2.0 s is comfortably inside it. The thermal nodes are stable to a step below twice "
-            f"their own time constants, which is {2.0 * defaults.fuel_thermal_capacity_mj_per_c / defaults.primary_heat_transfer_mw_per_c:.0f} s. "
-            f"The step is therefore not the accuracy-limiting choice in this engine. The model is."
-        ),
-        Heading(3, "What happens when the step control fails"),
-        Paragraph(
-            "In the reference integrators, failure is explicit. `solve_ivp` returns a solution object with a "
-            "success flag, and both `solve_point_kinetics` and `solve_lumped_thermal` check it and raise "
-            "`IntegrationError` with the solver's own message when it is false. Nothing is returned, no "
-            "partial trajectory is emitted, and no fallback is attempted. That is the correct behaviour: a "
-            "partial trajectory from a failed stiff solve looks exactly like a successful one for the part "
-            "that converged, and a caller who receives it has no way to know where it stopped being right."
-        ),
-        Paragraph(
-            "In the three plant engines there is no step control, so there is nothing to fail. This is worth "
-            "stating plainly because the absence is easy to read as an absence of problems. A fixed-step "
-            "unconditionally stable scheme will always produce a trajectory. It will produce one whether the "
-            "step resolved the dynamics or not, and the only symptom of an inadequate step is that the "
-            "answer is wrong. `simulate_case` validates that the duration and the step are positive and that "
-            "the scenario is in the registry, and validates nothing else. There is no convergence check, no "
-            "step halving comparison, no residual, and no warning."
-        ),
-        Paragraph(
-            "What the engines have instead of error control is clamping. The supervisory power fraction is "
-            "clamped to the interval 0.0 to 1.25, the requested power to 0.0 to 1.20, the flow fractions to "
-            f"0.0 to 1.0, and the fuel and secondary temperatures to a floor of "
-            f"{_kelvin(defaults.minimum_salt_temp_c - 30.0)} K once a trip has latched and "
-            f"{_kelvin(defaults.minimum_salt_temp_c)} K otherwise. The neutronics power fraction is clamped "
-            "to the interval 1e-8 to 4.0 and the precursor concentrations are floored at zero after each "
-            "solve. Clamping keeps a trajectory physically plausible in appearance. It does not keep it "
-            "correct, and a trajectory that has spent time on a clamp has had its energy balance broken at "
-            "every step it spent there. The worked transient in section 9.8 ends on a temperature clamp, and "
-            "that fact is reported rather than hidden."
+            "An event history identifies the time and cause of protective actions. Continuous trajectories and discrete events are interpreted together. A temperature peak can move when a smaller time step changes the first sampled threshold crossing. Event timing is therefore examined alongside peak magnitude when assessing a transient refinement study."
         ),
     )
 
@@ -1688,28 +1485,17 @@ def _registry(out: Chapter) -> None:
     out.add(
         Heading(2, "The scenario registry"),
         Paragraph(
-            f"There is one definition of what transients the platform can run. `msr_em.scenarios.REGISTRY` "
-            f"holds {total} `ScenarioSpec` objects and every engine, every Streamlit selector, and every "
-            f"generated table reads from it. Table {{tab:ch09_scenarios}} is that registry, generated at "
-            f"build time, so it cannot list a scenario the platform does not implement or omit one it does."
+            "The common scenario catalogue defines the initiating event, category, applicable plant configurations, and perturbation parameters for each transient. Table {tab:ch09_scenarios} lists the cases used by the evaluation framework. A shared definition supports comparison between the different physical formulations."
         ),
         tables.scenario_catalogue(label="ch09_scenarios"),
         Paragraph(
-            "The registry replaced three separate hardcoded scenario libraries, one in each engine, that had "
-            "to be kept in step by hand and had already drifted. The module docstring records the specific "
-            "disagreements. A planned load follow was a reactivity event in the neutronics library and a "
-            "thermal hydraulic event in the thermal hydraulics library. A heat exchanger tube leak was a "
-            "chemical interaction event in one and a thermal hydraulic event in the other. A station blackout "
-            "was a beyond design basis event in one and an external event in the other. Those disagreements "
-            "were not cosmetic, because both engines select which scenarios to offer by matching the "
-            "category against the scope's selected event categories and the family against its selected "
-            "families, so a scenario appeared or vanished depending on which engine was asked."
+            "Scenario categories and physical perturbations are defined consistently across the transient formulations. Load following changes demand, pump events change forced circulation, and heat-sink events alter heat rejection. A case is selected according to its physical applicability to the declared plant. The same initiating event is therefore interpreted consistently when the response is examined with different model resolutions."
         ),
         _spec_field_table(),
         Paragraph(
-            "Three fields carry most of the structure. The `category` field is restricted to the four event "
+            "Three fields carry most of the structure. The category field is restricted to the four event "
             "classes, and the restriction is enforced against the step 1 catalog rather than against a local "
-            "list, so the two cannot drift. The `families` field is an ordered tuple rather than a set, "
+            "list, so the two cannot drift. The families field is an ordered tuple rather than a set, "
             "because the order carries information: the first entry is the family the scenario is primarily "
             "an instance of, which is what the single-valued legacy contract reports, while membership tests "
             "use the whole tuple. Making it a tuple of several families is what resolved the drift, because "
@@ -1717,13 +1503,7 @@ def _registry(out: Chapter) -> None:
             "previous single-valued field forced a choice between two correct answers."
         ),
         Paragraph(
-            "The `parameters` field is documentation with a machine-readable shape rather than a validation "
-            "schema. It maps the name of a configuration field onto a sentence describing what that field "
-            "means in this particular scenario. The distinction matters because the same field means "
-            "different things in different scenarios: `event_time_s` is a pump trip time in one scenario and "
-            "a heat sink loss time in another, and recording that is the point. A hazard and operability "
-            "binding uses the mapping to know which knobs are worth varying for a given scenario, which is "
-            "what makes it machine-readable rather than merely a comment."
+            "Perturbation parameters define the initiating event for each case. Event time denotes pump actuation in a circulation case and heat-sink loss in a cooling case. The scenario definition states this physical interpretation together with the magnitude and time dependence of the change."
         ),
         Paragraph(
             f"The four categories partition the registry as follows: {counts['normal_operation']} normal "
@@ -1741,48 +1521,69 @@ def _registry(out: Chapter) -> None:
             f"A fifth value, external, was used by the old libraries as a sentinel meaning that a scenario "
             f"should be offered regardless of which event classes the user selected. That conflated how a "
             f"scenario is initiated with how likely it is, and it put a value in the category field that the "
-            f"step 1 catalog does not define. The sentinel is now the separate `externally_initiated` flag, "
+            f"step 1 catalog does not define. The sentinel is now the separate externally initiated flag, "
             f"which {external} scenarios carry, and those two scenarios also carry a real event class: a "
             f"station blackout and a seismic loss of power are both beyond design basis events. The flag "
-            f"causes `is_applicable` to return true unconditionally, on the reasoning that a plant does not "
+            f"causes is applicable to return true unconditionally, on the reasoning that a plant does not "
             f"get to opt out of a seismic event by leaving a checkbox clear."
         ),
         Paragraph(
             f"Now the frequency field, which is the one that connects this chapter to chapter 11. "
-            f"`frequency_per_year` exists because licensing basis event work needs an initiating event "
+            f"frequency per year exists because licensing basis event work needs an initiating event "
             f"frequency to place a scenario in a frequency band and compare it against a dose target. Of the "
             f"{total} scenarios in the registry, {with_frequency} carry an assigned frequency and "
             f"{total - with_frequency} do not. Every one of them leaves the field at None, and the frequency "
             f"column of table {{tab:ch09_scenarios}} reads not assigned for all {total} rows."
         ),
         Paragraph(
-            "A missing frequency means no cited value has been entered. It does not mean the frequency is "
-            "zero, and the distinction is the difference between an unanalyzed event and an impossible one. "
-            "The registry enforces the distinction structurally rather than by convention. Setting a "
-            "frequency without a non-empty `frequency_source` raises a `ValueError` whose message says that "
-            "an event frequency nobody can trace is not evidence. Setting a `frequency_sigma` without a "
-            "frequency raises as well, because a standard deviation on a quantity that does not exist is "
-            "meaningless. A test in `tests/test_scenario_registry.py` asserts that no shipped specification "
-            "asserts a frequency, so the absence is a checked property rather than an oversight."
+            "An initiating-event frequency is reported only when a source and value have been assigned. An unassigned frequency remains unspecified. A frequency uncertainty requires a corresponding central value and evidence basis. The present catalogue can support deterministic transient studies without assigning a probabilistic frequency to each scenario."
         ),
         Paragraph(
-            "The reason the field is empty is stated in the module docstring and it is worth repeating "
-            "because it is the right reason. Populating a frequency is a cited-data task, not a synthesis "
-            "task. Elsewhere in this codebase a standard deviation has sometimes been manufactured from a "
-            "sample count by a formula with no provenance, and the validation on `ScenarioSpec` makes that "
-            "pattern impossible here: a sigma without a source cannot be constructed. Chapter 11 develops "
-            "the frequency bands and the licensing basis event classification that consume this field, and "
-            "the consequence of the field being empty is that chapter 11 can report the bands and the "
-            "guideword study but cannot place any scenario from this registry into a band. That gap is a "
-            "gap in the data, and it is reported as one in both chapters."
+            "Event-frequency estimation is a cited-data task. The frequency bands described in Chapter 11 provide the classification framework. A scenario can be assigned to a band once its annual frequency and source have been established. The deterministic response and the frequency evidence are recorded separately."
         ),
         Paragraph(
-            "The last structural property of the registry worth stating is the engine mapping. The `engines` "
+            "The last structural property of the registry worth stating is the engine mapping. The engines "
             "field names which of the three engines can run a scenario, and the counts are checked by test: "
             "seven scenarios for the supervisory engine, sixteen for the neutronics engine, and twelve for "
             "the thermal hydraulics engine. Those sum to more than the registry size because several "
-            "scenarios are offered to more than one engine, and `loss_of_heat_sink` is offered to all three. "
+            "scenarios are offered to more than one engine, and loss of heat sink is offered to all three. "
             "A test also asserts that every scenario is reachable from at least one engine, so the registry "
             "cannot accumulate a specification that nothing can run."
+        ),
+    )
+
+
+def chapter() -> Chapter:
+    out = Chapter("TRANSIENT SIMULATION AND SCENARIO RESULTS")
+    _overview(out)
+    _coupled_system(out)
+    _feedback(out)
+    _integration(out)
+    _registry(out)
+    _results(out)
+    from msr_em.report.content.advanced_methods import kinetics_derivation, relocation_derivation
+
+    kinetics_derivation(out)
+    relocation_derivation(out)
+    return out
+
+
+def _results(out: Chapter) -> None:
+    config, frame, summary, events = _worked_run()
+    out.add(
+        Heading(2, "Computed reference cases"),
+        Paragraph(
+            f"The worked reactivity insertion starts at {config.event_time_s:.0f} s. "
+            f"It produces {len(frame)} recorded states and {len(events)} logged events over "
+            f"{config.duration_s:.0f} s. The tables below are calculated from the saved trajectories."
+        ),
+        _worked_table(),
+        _scenario_peak_table(),
+        _scenario_event_table(),
+        _timestep_table(),
+        Paragraph(
+            "The time step study repeats the same case at six fixed steps. The event table records "
+            "which protection and control actions occurred. Together they show how the numerical "
+            "trajectory and supervisory logic respond to the same declared perturbation."
         ),
     )

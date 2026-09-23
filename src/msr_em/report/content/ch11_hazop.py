@@ -1,7 +1,7 @@
 """Chapter 11. Hazard and operability analysis, and the licensing basis event set it feeds.
 
 The chapter is generated from a live study. Every count, every node identifier, every deviation row and
-every classification outcome in the text below is read from :mod:`msr_em.hazop` at report build time, so
+every classification outcome in the text below is read from :mod:hazop at report build time, so
 the chapter cannot describe a study the code does not produce.
 """
 
@@ -33,7 +33,7 @@ __all__ = ["chapter"]
 def _plain(text: str) -> str:
     """Normalise punctuation that the platform generates but the report style does not admit.
 
-    Node labels and deviation statements are composed inside :mod:`msr_em.hazop.nodes` with a dash
+    Node labels and deviation statements are composed inside :mod:hazard-node selection with a dash
     separator that is not a document character in this report. The substitution happens here rather
     than in the platform because the platform's own renderers are consumed as plain text.
     """
@@ -42,7 +42,7 @@ def _plain(text: str) -> str:
 
 def _kelvin(celsius: float) -> int:
     """Convert a stored Celsius value to the kelvin the report reports in."""
-    return int(round(celsius + 273.15))
+    return round(celsius + 273.15)
 
 
 # --------------------------------------------------------------------------- #
@@ -151,57 +151,57 @@ def _counts() -> dict[str, int]:
 def _module_table() -> Table:
     rows = [
         [
-            Cell("`msr_em.hazop.guidewords`"),
+            Cell("guideword definitions"),
             Cell(
                 "Holds the guideword set, the parameter set, and the applicability map that says which "
                 "of the two sets may be combined. It imports nothing from the plant, so the vocabulary "
                 "of the study is fixed independently of any particular design."
             ),
-            Cell("`GUIDEWORDS`, `PARAMETERS`, `APPLICABILITY`"),
+            Cell("GUIDEWORDS, PARAMETERS, APPLICABILITY"),
         ],
         [
-            Cell("`msr_em.hazop.nodes`"),
+            Cell("hazard-node selection"),
             Cell(
                 "Derives the study node list from the plant topology on every run, assigns each node "
                 "the parameters its equipment kind or its transported medium admits, and records which "
                 "table the parameter assignment came from."
             ),
-            Cell("`build_hazop_nodes`, `HazopNode`, `ParameterBasis`"),
+            Cell("build hazop nodes, hazard node, parameter provenance"),
         ],
         [
-            Cell("`msr_em.hazop.engine`"),
+            Cell("deviation assessment"),
             Cell(
                 "Enumerates the applicable deviations node by node and fills each one from a rule "
                 "table, attaching causes, consequences, safeguards, a provenance token, and a scenario "
                 "link where the scope admits one."
             ),
-            Cell("`run_hazop`, `Deviation`, `HazopStudy`, `HazopCoverage`"),
+            Cell("run hazop, deviation, hazard study, hazard coverage"),
         ],
         [
-            Cell("`msr_em.hazop.lbe`"),
+            Cell("event-frequency classification"),
             Cell(
                 "Holds the licensing basis event classes, the cited frequency bands, the "
                 "frequency-consequence point type, and the classifier that maps a frequency onto a "
                 "class or states why it cannot."
             ),
-            Cell("`FREQUENCY_BANDS`, `classify`, `declared_class`, `summarise_study`"),
+            Cell("FREQUENCY BANDS, classify, declared class, summarise study"),
         ],
         [
-            Cell("`msr_em.hazop.matrix`"),
+            Cell("hazard matrix"),
             Cell(
                 "Renders a completed study as rows, as comma separated values, or as a worksheet, with "
                 "the unsafeguarded deviations and the classification gap placed ahead of the body."
             ),
-            Cell("`COLUMNS`, `study_rows`, `node_rows`, `render_matrix`"),
+            Cell("COLUMNS, study rows, node rows, render matrix"),
         ],
         [
-            Cell("`msr_em.scenarios.registry`"),
+            Cell("scenario catalogue"),
             Cell(
                 "The single definition of the transient scenarios the platform can run, which is what "
                 "a deviation links to when the study wants to say that a deviation is exercised by a "
                 "calculation rather than only described in prose."
             ),
-            Cell("`REGISTRY`, `ScenarioSpec`, `CATEGORIES`"),
+            Cell("REGISTRY, scenario definition, CATEGORIES"),
         ],
     ]
     return Table(
@@ -277,15 +277,7 @@ def _overview(out: Chapter) -> None:
             "blank cells."
         ),
         Paragraph(
-            "A hazard and operability study is an exhaustive, structured interrogation of a design "
-            "intent. It is not a hazard list and it is not a probabilistic assessment. Its output is a "
-            "worksheet of deviations, and its value comes from the discipline of the enumeration rather "
-            "than from the sophistication of any individual entry. That property is what makes the "
-            "method a good fit for software. A study team's completeness argument rests on the claim "
-            "that the team considered every meaningful combination of a place in the plant, a physical "
-            "parameter, and a way that parameter can depart from intent. When the combinations are "
-            "enumerated by a program, the completeness argument stops being a claim about the diligence "
-            "of a meeting and becomes a computable property of a data structure."
+            "A hazard and operability study systematically examines departures from design intent. The study combines plant nodes, physical parameters, and guidewords to generate deviations. Each deviation receives a qualitative cause, consequence, and safeguard assessment. Explicit enumeration makes coverage measurable against the current plant topology."
         ),
         Paragraph(
             f"The study reported here examines {counts['nodes']} nodes on the reference plant, of which "
@@ -296,7 +288,7 @@ def _overview(out: Chapter) -> None:
             f"records {counts['deviations']} deviations. Every deviation carries at least one cause, at "
             f"least one consequence, and a provenance token naming the rule table the text came from. "
             f"The synthesized package the study ran against is identified by the variant fingerprint "
-            f"`{study.variant_id}`, which is the same fingerprint the plant description in chapter 6 "
+            f"{study.variant_id}, which is the same fingerprint the plant description in chapter 6 "
             f"and the transient analyses in chapter 9 were built from, so the three chapters describe "
             f"one plant rather than three."
         ),
@@ -334,7 +326,7 @@ def _overview(out: Chapter) -> None:
             f"in the synthesized plant that no node covers, and {counts['fallback_nodes']} nodes whose "
             f"parameter list came from a fallback minimum set rather than from a table matched to the "
             f"equipment kind or the transported medium. The uncovered tags are "
-            + ", ".join(f"`{tag}`" for tag in coverage.uncovered_component_tags)
+            + ", ".join(f"{tag}" for tag in coverage.uncovered_component_tags)
             + ". A study that silently dropped them would report the same deviation count and a "
             "cleaner story. The coverage object names them instead, and the verification section cites "
             "the test that asserts they are named."
@@ -368,13 +360,7 @@ def _method(out: Chapter) -> None:
             "safeguards are judged insufficient, a recommendation is raised."
         ),
         Paragraph(
-            "The platform implements the first five movements and deliberately does not implement the "
-            "sixth. A recommendation is an instruction to change a design, and the platform has no "
-            "authority to issue one. What the platform does instead is report the deviations for which "
-            "no safeguard was identified, which is the input a study team needs in order to raise a "
-            "recommendation themselves. The distinction is not a hedge. A generated recommendation "
-            "would enter a design change process carrying the apparent authority of an analysis, and "
-            "nothing in this platform computes the consequence that would justify it."
+            "The generated assessment covers nodes, parameters, guidewords, deviations, and safeguards. A design team can use deviations with no identified safeguard to develop recommendations. Consequence magnitude and design changes require case-specific engineering review."
         ),
         Heading(3, "The design intent as the object of the study"),
         Paragraph(
@@ -415,18 +401,18 @@ def _method(out: Chapter) -> None:
         ),
         _parameter_table(),
         Paragraph(
-            f"The parameters in {{tab:ch11_parameters}} divide into a generic process set and a salt "
-            f"specific set. Flow, temperature, pressure, level and composition would appear in a study "
-            f"of any process plant. Three parameters are marked salt specific and are the reason a "
-            f"molten salt study cannot be run with a chemical plant parameter list. Reactivity is "
-            f"treated as a parameter of the loop rather than of the core alone, because in a "
-            f"circulating fuel plant the fissile inventory and the delayed neutron precursors born in "
-            f"it move with the flow, so a flow deviation anywhere on the loop is a reactivity deviation "
-            f"at the core [@Kre08]. Phase, meaning the solid fraction of the salt inventory, is a "
-            f"parameter because solidification is a normal and expected failure mode of a fluid whose "
-            f"liquidus sits several hundred kelvin above ambient [@Can68]. Electrical power and voltage "
-            f"quality is a parameter because trace heating is a safety relevant load in a plant where "
-            f"the loss of heating is the initiating event for a blockage."
+            "The parameters in {tab:ch11_parameters} divide into a generic process set and a salt "
+            "specific set. Flow, temperature, pressure, level and composition would appear in a study "
+            "of any process plant. Three parameters are marked salt specific and are the reason a "
+            "molten salt study cannot be run with a chemical plant parameter list. Reactivity is "
+            "treated as a parameter of the loop rather than of the core alone, because in a "
+            "circulating fuel plant the fissile inventory and the delayed neutron precursors born in "
+            "it move with the flow, so a flow deviation anywhere on the loop is a reactivity deviation "
+            "at the core [@Kre08]. Phase, meaning the solid fraction of the salt inventory, is a "
+            "parameter because solidification is a normal and expected failure mode of a fluid whose "
+            "liquidus sits several hundred kelvin above ambient [@Can68]. Electrical power and voltage "
+            "quality is a parameter because trace heating is a safety relevant load in a plant where "
+            "the loss of heating is the initiating event for a blockage."
         ),
         Heading(3, "The applicability map and why it is not a full product"),
         Paragraph(
@@ -571,7 +557,7 @@ def _node_table() -> Table:
         basis = node.parameter_basis.value.replace("_", " ")
         rows.append(
             [
-                Cell(f"`{node.node_id}`"),
+                Cell(f"{node.node_id}"),
                 Cell(node.tag_summary),
                 Cell(origin, align="center"),
                 Cell(descriptor),
@@ -606,9 +592,7 @@ def _applicability_table() -> Table:
     every = set(hazop_guidewords.GUIDEWORDS)
     for parameter, spec in hazop_guidewords.PARAMETERS.items():
         applied = hazop_guidewords.guidewords_for(parameter)
-        excluded = sorted(
-            hazop_guidewords.GUIDEWORDS[item].phrase for item in every.difference(set(applied))
-        )
+        excluded = sorted(hazop_guidewords.GUIDEWORDS[item].phrase for item in every.difference(set(applied)))
         rows.append(
             [
                 Cell(spec.label),
@@ -646,13 +630,7 @@ def _nodes(out: Chapter) -> None:
     out.add(
         Heading(2, "The node set for the reference plant"),
         Paragraph(
-            "Node selection is where a hazard and operability study is most often quietly weakened. A "
-            "hand written node list is a judgement made once, usually early, and it then ages against a "
-            "design that keeps moving. When the design gains a system the node list does not, and the "
-            "study that follows is complete against a plant that no longer exists. The platform removes "
-            "that failure mode by deriving the node list from the plant topology on every run. There is "
-            "no node list in the repository to go stale, because there is no node list in the "
-            "repository at all."
+            "Hazard-analysis nodes are derived from the current plant topology. Equipment and interfaces define the study boundaries. Regenerating the node set after a design change keeps the hazard scope consistent with the component inventory and flow connections. Coverage can then be assessed against the same plant representation used in the physical and geometric analyses."
         ),
         Paragraph(
             f"The derivation uses the topology object described in chapter 6, which is the graph of "
@@ -679,9 +657,9 @@ def _nodes(out: Chapter) -> None:
         ),
         _node_table(),
         Paragraph(
-            f"The node list in {{tab:ch11_nodes}} shows the structure clearly. The primary loop walk "
-            f"visits "
-            + ", ".join(f"`{node.node_id}`" for node in loop)
+            "The node list in {tab:ch11_nodes} shows the structure clearly. The primary loop walk "
+            "visits "
+            + ", ".join(f"{node.node_id}" for node in loop)
             + f" in flow order, which is the reactor vessel, the circulation pump and the primary heat "
             f"exchanger. The remaining {counts['interface_nodes']} nodes are boundary crossings, and "
             f"they are where most of the study happens: the fuel makeup transfer into the vessel, the "
@@ -719,7 +697,7 @@ def _nodes(out: Chapter) -> None:
         Paragraph(
             f"The cost of the two query rule shows up as the uncovered component list. "
             f"{counts['uncovered']} component tags in the synthesized plant are covered by no node: "
-            + ", ".join(f"`{tag}`" for tag in coverage.uncovered_component_tags)
+            + ", ".join(f"{tag}" for tag in coverage.uncovered_component_tags)
             + ". These are the control rod drive assembly, the freeze plug, the auxiliary heat removal "
             "path, and a motor. Each of them is a component whose failure has obvious hazard "
             "significance, and each of them is absent from the node list because it is neither a "
@@ -759,7 +737,7 @@ def _nodes(out: Chapter) -> None:
 
 def _guidewords(out: Chapter) -> None:
     counts = _counts()
-    coverage = _coverage()
+    _coverage()
     out.add(
         Heading(2, "The guideword set and the applicability map"),
         Paragraph(
@@ -874,25 +852,72 @@ def _short(value: str) -> str:
 
 def _schema_table() -> Table:
     fields = [
-        ("node_id", "str", "Identifier of the node the deviation was raised at, which addresses a row back to {tab:ch11_nodes}.", "every deviation"),
-        ("node_label", "str", "Human readable node name, carried on the row so a worksheet is legible without the node table.", "every deviation"),
+        (
+            "node_id",
+            "str",
+            "Identifier of the node the deviation was raised at, which addresses a row back to {tab:ch11_nodes}.",
+            "every deviation",
+        ),
+        (
+            "node_label",
+            "str",
+            "Human readable node name, carried on the row so a worksheet is legible without the node table.",
+            "every deviation",
+        ),
         ("parameter", "Parameter", "The process parameter that departed from intent.", "every deviation"),
         ("guideword", "Guideword", "The way in which the parameter departed from intent.", "every deviation"),
-        ("statement", "str", "The deviation read as a sentence, composed from the guideword phrase, the parameter label and the node label.", "every deviation"),
-        ("causes", "tuple[str, ...]", "Credible initiators of the deviation. The type refuses an empty tuple, because a deviation with no credible cause should not be tabulated at all.", "every deviation"),
+        (
+            "statement",
+            "str",
+            "The deviation read as a sentence, composed from the guideword phrase, the parameter label and the node label.",
+            "every deviation",
+        ),
+        (
+            "causes",
+            "tuple[str, ...]",
+            "Credible initiators of the deviation. The type refuses an empty tuple, because a deviation with no credible cause should not be tabulated at all.",
+            "every deviation",
+        ),
         ("consequences", "tuple[str, ...]", "What would follow if the deviation occurred. Also refuses an empty tuple.", "every deviation"),
-        ("safeguards", "tuple[str, ...]", "Features of the design that prevent, detect or mitigate the deviation. An empty tuple is legitimate and is counted.", "every deviation on this plant"),
-        ("basis", "str", "Provenance token naming the rule table the text came from. Must be a registered token, so a row cannot claim an unknown source.", "every deviation"),
-        ("subject", "Subject", "Equipment subject the rule lookup resolved to, which is how a subject specific rule overrides the generic one.", "every deviation"),
-        ("scenario_id", "str or None", "Identifier of the registry scenario that exercises this deviation, where the scope admits one.", "partially"),
-        ("severity", "str or None", "Severity ranking. Must be drawn from the four term vocabulary and must carry a note saying what computation supports it.", "never"),
-        ("computed_consequence", "None", "Annotated as None rather than as an optional float. The annotation is the interface contract stating that this module cannot produce a number here.", "never"),
+        (
+            "safeguards",
+            "tuple[str, ...]",
+            "Features of the design that prevent, detect or mitigate the deviation. An empty tuple is legitimate and is counted.",
+            "every deviation on this plant",
+        ),
+        (
+            "basis",
+            "str",
+            "Provenance token naming the rule table the text came from. Must be a registered token, so a row cannot claim an unknown source.",
+            "every deviation",
+        ),
+        (
+            "subject",
+            "Subject",
+            "Equipment subject the rule lookup resolved to, which is how a subject specific rule overrides the generic one.",
+            "every deviation",
+        ),
+        (
+            "scenario_id",
+            "str or None",
+            "Identifier of the registry scenario that exercises this deviation, where the scope admits one.",
+            "partially",
+        ),
+        (
+            "severity",
+            "str or None",
+            "Severity ranking. Must be drawn from the four term vocabulary and must carry a note saying what computation supports it.",
+            "never",
+        ),
+        (
+            "computed_consequence",
+            "None",
+            "Annotated as None rather than as an optional float. The annotation is the interface contract stating that this module cannot produce a number here.",
+            "never",
+        ),
         ("notes", "str", "Free text qualifier, required when severity is set.", "rarely"),
     ]
-    rows = [
-        [Cell(f"`{name}`"), Cell(f"`{kind}`"), Cell(meaning), Cell(populated, align="center")]
-        for name, kind, meaning, populated in fields
-    ]
+    rows = [[Cell(f"{name}"), Cell(f"{kind}"), Cell(meaning), Cell(populated, align="center")] for name, kind, meaning, populated in fields]
     return Table(
         caption=(
             "Fields of a deviation record, the type of each, what it means, and whether the reference "
@@ -908,13 +933,9 @@ def _schema_table() -> Table:
 
 
 def _deviation_matrix_table() -> Table:
-    tally: dict[tuple[str, str], int] = collections.Counter(
-        (item.parameter.value, item.guideword.value) for item in _study().deviations
-    )
+    tally: dict[tuple[str, str], int] = collections.Counter((item.parameter.value, item.guideword.value) for item in _study().deviations)
     order = list(hazop_guidewords.GUIDEWORDS)
-    header = [Cell("Parameter")] + [
-        Cell(_short(guideword.value), align="center") for guideword in order
-    ]
+    header = [Cell("Parameter")] + [Cell(_short(guideword.value), align="center") for guideword in order]
     rows = []
     for parameter, spec in hazop_guidewords.PARAMETERS.items():
         cells = [Cell(spec.label)]
@@ -945,18 +966,14 @@ def _basis_table() -> Table:
     for token, description in sorted(hazop_engine.BASES.items()):
         rows.append(
             [
-                Cell(f"`{token}`"),
+                Cell(f"{token}"),
                 Cell(str(tally.get(token, 0)), align="center"),
                 Cell(_plain(description)),
             ]
         )
     return Table(
         caption=(
-            "Provenance tokens registered in the engine, how many deviations on the reference plant "
-            "carry each one, and what each token asserts about the origin of the cause, consequence and "
-            "safeguard text. Both tokens name engineering judgement written for this repository. "
-            "IEC 61882 appears as the source of the method and is not a registered basis for any "
-            "deviation content."
+            "Engineering-judgment categories used for the cause, consequence, and safeguard descriptions. IEC 61882 supplies the study method. The deviation-specific descriptions are the engineering assessment for this conceptual plant."
         ),
         header=[Cell("Basis token"), Cell("Deviations", align="center"), Cell("What the token asserts")],
         rows=rows,
@@ -1010,15 +1027,7 @@ def _deviation_generation(out: Chapter) -> None:
             "impossible."
         ),
         Paragraph(
-            "The third is the treatment of the two fields that could hold a number and do not. The "
-            "computed consequence field is annotated as None rather than as an optional float, and the "
-            "annotation is the interface contract: it states that this module cannot produce a number "
-            "there, and that widening the annotation is the deliberate change a later phase will have "
-            "to make. The severity field is a string or None, but a severity may only be set if it is "
-            "drawn from a four term vocabulary and is accompanied by a non empty note naming what "
-            "supports it, and both conditions are checked on construction. The effect is that an empty "
-            "severity column in a rendered worksheet is empty for a structural reason a reader can look "
-            "up, rather than because somebody did not get round to it."
+            "The hazard worksheet records qualitative consequences. A numerical consequence requires a linked physical analysis and a defined response metric. Assigned severity also requires an evidence note. These descriptors retain the distinction between the qualitative study and a quantified scenario response."
         ),
         Heading(3, "The rule tables"),
         Paragraph(
@@ -1049,14 +1058,11 @@ def _deviation_generation(out: Chapter) -> None:
             f"engine's subjects, with a generic subject as the fallback. On the reference plant "
             f"{counts['subjects_examined']} subjects were reached: "
             + ", ".join(
-                f"{subject.value.replace('_', ' ')} ({subjects[subject.value]} deviations)"
-                for subject in coverage.subjects_examined
+                f"{subject.value.replace('_', ' ')} ({subjects[subject.value]} deviations)" for subject in coverage.subjects_examined
             )
             + f". The piping subject dominates because the interface nodes are the majority of the node "
             f"set. {counts['subject_rules_unreached']} subjects in the table were never reached: "
-            + ", ".join(
-                f"{subject.value.replace('_', ' ')}" for subject in coverage.subject_rules_unreached
-            )
+            + ", ".join(f"{subject.value.replace('_', ' ')}" for subject in coverage.subject_rules_unreached)
             + ". Both of those are equipment the reference plant has but which the two topology queries "
             "do not raise a node for, which closes the loop back to the uncovered component list in the "
             "node section: the freeze plug appears in the uncovered tags and its rule table appears in "
@@ -1064,17 +1070,7 @@ def _deviation_generation(out: Chapter) -> None:
         ),
         _basis_table(),
         Paragraph(
-            f"Every deviation records which of the two tables its text came from, using the provenance "
-            f"tokens in {{tab:ch11_bases}}. The token is not free text: it must be a key of a registered "
-            f"dictionary, and the record refuses to construct with an unregistered token. On the "
-            f"reference plant the generic table supplied the text for the great majority of deviations "
-            f"and the subject table overrode it on a small number, which is the expected shape. A "
-            f"subject table that overrode most of the study would mean the generic entries were not "
-            f"general enough. A subject table that overrode nothing would mean it was not earning its "
-            f"complexity. Both tokens say the same thing about authority: the text is engineering "
-            f"judgement written for this repository, not transcribed from any external source, and each "
-            f"token carries a locator naming the module and the table so that a reviewer can go and read "
-            f"the entry itself."
+            "Each deviation identifies whether its description follows the generic assessment or an equipment-specific assessment. This classification records the basis of the cause, consequence, and safeguard statements. The descriptions represent engineering judgment for the conceptual design. They can be revised when design-specific operating evidence becomes available."
         ),
         Heading(3, "The distribution of the generated set"),
         _deviation_matrix_table(),
@@ -1152,22 +1148,12 @@ def _deviation_generation(out: Chapter) -> None:
 
 def _severity_table() -> Table:
     meanings = {
-        "negligible": (
-            "No challenge to a design limit and no effect on the safety case. The deviation is an "
-            "operability matter."
-        ),
-        "marginal": (
-            "A design limit is approached but the plant remains within its analysed envelope with "
-            "margin identified."
-        ),
+        "negligible": ("No challenge to a design limit and no effect on the safety case. The deviation is an operability matter."),
+        "marginal": ("A design limit is approached but the plant remains within its analysed envelope with margin identified."),
         "serious": (
-            "A design limit is challenged and the response of a protective feature is required to keep "
-            "the plant within its envelope."
+            "A design limit is challenged and the response of a protective feature is required to keep the plant within its envelope."
         ),
-        "severe": (
-            "A design limit is exceeded, or a barrier credited in the functional containment argument "
-            "is defeated."
-        ),
+        "severe": ("A design limit is exceeded, or a barrier credited in the functional containment argument is defeated."),
     }
     tally = collections.Counter(item.severity for item in _study().deviations if item.severity)
     rows = [
@@ -1219,7 +1205,7 @@ def _matrix_column_table() -> Table:
     rows = []
     for column in hazop_matrix.COLUMNS:
         meaning, populated = described.get(column, ("not described", "unknown"))
-        rows.append([Cell(f"`{column}`"), Cell(meaning), Cell(populated, align="center")])
+        rows.append([Cell(f"{column}"), Cell(meaning), Cell(populated, align="center")])
     return Table(
         caption=(
             "Columns of the rendered worksheet, in the order the renderer emits them, and how far each "
@@ -1240,13 +1226,7 @@ def _risk_ranking(out: Chapter) -> None:
     out.add(
         Heading(2, "Severity, ordering, and the absence of a risk matrix"),
         Paragraph(
-            "A reader arriving at this point in a conventional hazard and operability report would "
-            "expect a risk matrix: a grid of severity against frequency, each deviation placed in a "
-            "cell, and a ranking that falls out of the placement. This chapter does not contain one, "
-            "and the reason is not an omission but a consequence of the two absences the engine is built "
-            "around. Neither axis of such a matrix can be populated from the data the platform holds, "
-            "and a matrix with two empty axes is not a conservative result. It is a graphic that implies "
-            "an assessment nobody performed."
+            "The hazard assessment reports qualitative deviations and their associated safeguards. A quantified risk classification additionally requires consequence magnitude and event frequency. These inputs are developed from scenario calculations and cited frequency evidence."
         ),
         Heading(3, "The severity axis"),
         Paragraph(
@@ -1260,16 +1240,7 @@ def _risk_ranking(out: Chapter) -> None:
         ),
         _severity_table(),
         Paragraph(
-            "The reason the severity axis cannot be populated is that severity is a statement about "
-            "magnitude, and nothing in the hazard and operability package computes a magnitude. The "
-            "package produces qualitative consequence statements. Deciding whether a stated consequence "
-            "is marginal or severe requires knowing how far a limit is exceeded and for how long, which "
-            "requires running the transient, which is what the engines described in chapters 7 through 9 "
-            "do. The coupling between a deviation and the transient that would evaluate it is present "
-            "in the scenario link field and is not yet followed: nothing in the platform takes a "
-            "deviation, runs its linked scenario, extracts a peak temperature, and writes a severity "
-            "back. That is a defined next step rather than a difficulty, and the interface it will use "
-            "is the computed consequence field whose annotation currently forbids it."
+            "Consequence magnitude can be obtained by evaluating a linked transient and comparing its response with stated criteria. Peak temperature, duration above a threshold, and final cooling state are possible observables. The qualitative hazard study identifies the scenario relationship and the information needed for this assessment."
         ),
         Paragraph(
             "A word about why the honest empty column is preferable to a plausible full one. The obvious "
@@ -1283,13 +1254,7 @@ def _risk_ranking(out: Chapter) -> None:
         ),
         Heading(3, "The frequency axis"),
         Paragraph(
-            f"The frequency axis is empty for a different and simpler reason: no scenario in the "
-            f"registry carries a cited frequency. Every one of the {counts['registry']} scenario "
-            f"specifications has its frequency field unset, deliberately, because the specification type "
-            f"refuses to hold a frequency without a source, and no source has been transcribed. The "
-            f"frequency band structure that would consume the value is fully built and cited, and the "
-            f"next section places it, but on the reference data it receives nothing to classify. The "
-            f"summary object reports the outcome as a sentence rather than as a ratio: "
+            "The scenario catalogue leaves annual frequency unspecified where no cited estimate has been assigned. The frequency-band definitions remain available for cases with an evidence basis. Deterministic response can be studied independently while frequency information is developed."
             + _plain(summary.data_gap)
         ),
         Paragraph(
@@ -1301,18 +1266,7 @@ def _risk_ranking(out: Chapter) -> None:
         ),
         Heading(3, "What the platform does order"),
         Paragraph(
-            f"Ordering is not entirely absent. What the platform provides is a deterministic ordering "
-            f"rule that does not pretend to be a risk ranking. The worksheet renderer leads with the "
-            f"deviations for which no safeguard was identified, and it does so before it emits the body "
-            f"of the worksheet, so a reader who stops after the first page has read the rows most likely "
-            f"to need action. On the reference plant that leading block is empty, because "
-            f"{counts['unsafeguarded']} deviations lack a safeguard. The renderer then emits the body in "
-            f"canonical order: nodes in derivation order, which is the primary loop in flow order "
-            f"followed by the interfaces in topology order, then parameters in the order the parameter "
-            f"dictionary declares them, then guidewords in the order the guideword dictionary declares "
-            f"them. The ordering is therefore reproducible, and a worksheet rendered from two runs of "
-            f"the platform on the same plant is byte identical apart from its timestamp, which a unit "
-            f"test asserts."
+            "The worksheet uses a reproducible ordering of nodes, parameters, and guidewords. Deviations without an identified safeguard are presented first for review. This ordering organizes the study and does not assign a probabilistic risk rank."
         ),
         _matrix_column_table(),
         Paragraph(
@@ -1391,14 +1345,26 @@ def _lbe_summary_table() -> Table:
     summary = _summary()
     counts = _counts()
     entries = [
-        ("Deviations submitted to the classifier", str(summary.total), "Every deviation in the study is offered for classification; none is screened out first."),
+        (
+            "Deviations submitted to the classifier",
+            str(summary.total),
+            "Every deviation in the study is offered for classification; none is screened out first.",
+        ),
         ("Deviations classified", str(summary.classified), "A class was computed from a cited frequency."),
         ("Deviations unclassified", str(summary.unclassified), "No class could be computed, and each carries a reason."),
         ("Classified fraction", f"{summary.classified_fraction:.3f}", "Reported so the gap is a number rather than an impression."),
-        ("Distinct reasons for non classification", str(len(summary.reasons)), "A single reason means a single systematic cause rather than scattered data quality problems."),
-        ("Deviations with no scenario link", str(summary.deviations_without_scenario), "These cannot reach a frequency even in principle, because there is no scenario to carry one."),
+        (
+            "Distinct reasons for non classification",
+            str(len(summary.reasons)),
+            "A single reason means a single systematic cause rather than scattered data quality problems.",
+        ),
+        (
+            "Deviations with no scenario link",
+            str(summary.deviations_without_scenario),
+            "These cannot reach a frequency even in principle, because there is no scenario to carry one.",
+        ),
         ("Distinct scenarios reached", str(len(summary.scenario_ids)), f"Out of {counts['registry']} in the registry."),
-        ("Frequency bands defined", str(counts['bands']), "Each carries the citation keys of the documents its boundaries come from."),
+        ("Frequency bands defined", str(counts["bands"]), "Each carries the citation keys of the documents its boundaries come from."),
         ("Bands carrying a dose target", "0", "No anchor of the target curve has been transcribed into the platform."),
     ]
     rows = [[Cell(name), Cell(value, align="center"), Cell(meaning)] for name, value, meaning in entries]
@@ -1454,12 +1420,12 @@ def _frequency_bands(out: Chapter) -> None:
         ),
         Heading(3, "The open bound convention"),
         Paragraph(
-            f"The bands are half open intervals, and the convention needs stating explicitly because "
-            f"getting it wrong moves events between classes. A frequency f belongs to a band when it "
-            f"satisfies {{eq:ch11_band}}: strictly greater than the lower bound and less than or equal "
-            f"to the upper bound. The choice of which end is closed is arbitrary in principle and must "
-            f"be fixed in practice, because a frequency landing exactly on a boundary has to go "
-            f"somewhere and the two possible answers differ by a whole regulatory class."
+            "The bands are half open intervals, and the convention needs stating explicitly because "
+            "getting it wrong moves events between classes. A frequency f belongs to a band when it "
+            "satisfies {eq:ch11_band}: strictly greater than the lower bound and less than or equal "
+            "to the upper bound. The choice of which end is closed is arbitrary in principle and must "
+            "be fixed in practice, because a frequency landing exactly on a boundary has to go "
+            "somewhere and the two possible answers differ by a whole regulatory class."
         ),
         Equation(
             latex=r"f_{\ell} < f \leq f_{u}",
@@ -1501,13 +1467,13 @@ def _frequency_bands(out: Chapter) -> None:
             f"event screened out is recorded as screened out rather than simply disappearing from the "
             f"list. Giving the region a name that looks like a standard class would be a small "
             f"misattribution that a reviewer would reasonably assume had been checked, so the label is "
-            f"deliberately this repository's own and the module docstring says so."
+            f"defined for this study and identified as a study-specific category."
         ),
         Paragraph(
-            f"The screening frequency itself is worth stating as a criterion rather than as a table "
-            f"entry, because it is the one number in the framework that does regulatory work on its "
-            f"own. An event whose frequency satisfies {{eq:ch11_screen}} may be excluded from the "
-            f"licensing basis event set."
+            "The screening frequency itself is worth stating as a criterion rather than as a table "
+            "entry, because it is the one number in the framework that does regulatory work on its "
+            "own. An event whose frequency satisfies {eq:ch11_screen} may be excluded from the "
+            "licensing basis event set."
         ),
         Equation(
             latex=r"f \leq 5 \times 10^{-7}\ \mathrm{yr}^{-1}",
@@ -1615,9 +1581,7 @@ def _lbe_selection(out: Chapter) -> None:
             f"The distinction matters because the declared tags are not empty. On the reference study "
             f"{sum(summary.by_declared_class.values())} deviations reach a scenario carrying a declared "
             f"category, split as "
-            + ", ".join(
-                f"{name.upper()} {value}" for name, value in sorted(summary.by_declared_class.items())
-            )
+            + ", ".join(f"{name.upper()} {value}" for name, value in sorted(summary.by_declared_class.items()))
             + f", while the computed classification count is {summary.classified}. Presenting the "
             f"declared numbers in a column headed class would produce a chapter that appeared to have "
             f"classified a third of its deviations, and the appearance would be entirely an artefact of "
@@ -1671,15 +1635,15 @@ def _lbe_selection(out: Chapter) -> None:
             "complete demonstration of the structure."
         ),
         Paragraph(
-            f"The frequency point type deserves a paragraph of its own because it is where the honesty "
-            f"of the whole chain is enforced. A point on the frequency consequence plane is a record "
-            f"holding a label, a frequency, a dose, and a source for each of the two numbers. It refuses "
-            f"to construct if a frequency is supplied without a frequency source, or a dose without a "
-            f"dose source. It reports which of its two axes are missing, and it reports whether it is "
-            f"complete. The effect is that the plane cannot be populated with an unsourced number even "
-            f"by a caller who wants to, and the phrase engineering judgement cannot be used to smuggle a "
-            f"frequency into a regulatory classification. A unit test constructs a point with a "
-            f"frequency and no source and asserts that it is refused."
+            "The frequency point type deserves a paragraph of its own because it is where the honesty "
+            "of the whole chain is enforced. A point on the frequency consequence plane is a record "
+            "holding a label, a frequency, a dose, and a source for each of the two numbers. It refuses "
+            "to construct if a frequency is supplied without a frequency source, or a dose without a "
+            "dose source. It reports which of its two axes are missing, and it reports whether it is "
+            "complete. The effect is that the plane cannot be populated with an unsourced number even "
+            "by a caller who wants to, and the phrase engineering judgement cannot be used to smuggle a "
+            "frequency into a regulatory classification. A unit test constructs a point with a "
+            "frequency and no source and asserts that it is refused."
         ),
         Paragraph(
             f"What remains to be done is therefore narrow and well defined, which is the useful thing to "

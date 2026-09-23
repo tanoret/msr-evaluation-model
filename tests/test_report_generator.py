@@ -105,12 +105,14 @@ class TestFragmentsAreWellFormed:
         assert styled["italic"] is True
         assert styled["plain "] is False
 
-    def test_equation_ends_with_a_tabbed_right_aligned_number(self) -> None:
-        """The template right-aligns the number with a tab stop, not a table or a centred oMathPara."""
+    def test_display_equation_has_full_size_math_and_separate_number(self) -> None:
         fragment = ooxml.equation(r"x = 1", "2-3")
         root = parse(fragment)
-        assert root.find(f".//{{http://schemas.openxmlformats.org/officeDocument/2006/math}}oMath") is not None
-        assert root.find(f".//{W}tab") is not None
+        assert root.find(".//{http://schemas.openxmlformats.org/officeDocument/2006/math}oMath") is not None
+        assert root.find(".//{http://schemas.openxmlformats.org/officeDocument/2006/math}oMathPara") is not None
+        assert len(root.findall(f".//{W}tc")) == 3
+        assert root.find(f".//{W}sz").get(f"{W}val") == "24"
+        assert root.find(f".//{W}cantSplit") is not None
         assert text_of(root).endswith("(2-3)")
 
     def test_where_list_commas_every_line_and_stops_the_last(self) -> None:
@@ -134,6 +136,15 @@ class TestFragmentsAreWellFormed:
     def test_table_column_widths_must_match_the_header(self) -> None:
         with pytest.raises(ooxml.OoxmlError):
             ooxml.data_table([Cell("a"), Cell("b")], [], column_widths=[100])
+
+    @pytest.mark.parametrize("keep_together", [False, True])
+    def test_table_data_rows_can_be_kept_on_one_page(self, keep_together: bool) -> None:
+        root = parse(ooxml.data_table(
+            [Cell("Quantity")], [[Cell("Reference value")]], keep_rows_together=keep_together,
+        ))
+        rows = root.findall(f".//{W}tr")
+        assert rows[0].find(f"{W}trPr/{W}tblHeader") is not None
+        assert (rows[1].find(f"{W}trPr/{W}cantSplit") is not None) is keep_together
 
     @pytest.mark.parametrize(
         "fragment",
@@ -574,9 +585,11 @@ class TestWrittenArchive:
         """The generator never lays out pages. Word recalculates the contents and the reference list."""
         with zipfile.ZipFile(written_report) as archive:
             document = archive.read("word/document.xml").decode()
+            settings = archive.read("word/settings.xml").decode()
         assert document.count("TOC \\h") == 2
         assert document.count(" BIBLIOGRAPHY ") == 1
         assert document.count('w:name="Title"') == 1, "a second Title bookmark would shadow the cover page"
+        assert '<w:updateFields w:val="true"/>' in settings
 
     def test_the_equations_are_native_office_math(self, written_report: Path) -> None:
         with zipfile.ZipFile(written_report) as archive:

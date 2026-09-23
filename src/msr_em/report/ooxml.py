@@ -115,6 +115,9 @@ STYLES: dict[str, str] = {
     "toc_figures": "TableofFigures",
     "bibliography": "Bibliography",
 }
+for _appendix_letter in "ABCDEFGH":
+    for _appendix_level in range(1, 5):
+        STYLES[f"appendix_{_appendix_letter}_{_appendix_level}"] = f"App{_appendix_letter}{_appendix_level}"
 
 #: Half-point font size of body prose in the template, used for runs that need an explicit size.
 BODY_HALF_POINTS = 22
@@ -388,14 +391,28 @@ def frontmatter_heading(text: str) -> str:
 
 
 def equation(latex: str, number: str) -> str:
-    """A numbered display equation, matching the template's construction exactly.
+    """Editable display math with an independent, vertically centred number.
 
-    The template achieves right-aligned numbering with the ``Equation`` style's right tab stop at 9360
-    twips and a single tab before the number. It does not use a two-column table or a centred
-    ``m:oMathPara``, so neither is used here.
+    A borderless row reserves space for the number. True display mode gives
+    fractions and operator limits their full size. Automatic line height avoids
+    clipping tall fractions, matrices, and multi-line derivations.
     """
-    math = latex_to_omml(latex)
-    return f'<w:p><w:pPr><w:pStyle w:val="{STYLES["equation"]}"/><w:keepNext/></w:pPr>{math}{tab_run()}{text_run(f"({number})")}</w:p>'
+    math = latex_to_omml(latex, half_points=24, display=True)
+    borders = "".join(f'<w:{side} w:val="nil"/>' for side in ("top", "left", "bottom", "right", "insideH", "insideV"))
+    props = (f'<w:pPr><w:pStyle w:val="{STYLES["equation"]}"/><w:keepNext/><w:keepLines/>'
+             '<w:spacing w:before="140" w:after="140" w:line="240" w:lineRule="auto"/>'
+             '<w:ind w:left="0" w:right="0" w:firstLine="0"/><w:jc w:val="center"/></w:pPr>')
+    def cell(width: int, contents: str) -> str:
+        return (f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/><w:vAlign w:val="center"/>'
+                '<w:tcMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/>'
+                '<w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tcMar>'
+                f'</w:tcPr><w:p>{props}{contents}</w:p></w:tc>')
+    return ('<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/>'
+            '<w:tblLayout w:type="fixed"/><w:tblInd w:w="0" w:type="dxa"/>'
+            f'<w:tblBorders>{borders}</w:tblBorders></w:tblPr>'
+            '<w:tblGrid><w:gridCol w:w="600"/><w:gridCol w:w="8160"/><w:gridCol w:w="600"/></w:tblGrid>'
+            '<w:tr><w:trPr><w:cantSplit/></w:trPr>' + cell(600, "") + cell(8160, math)
+            + cell(600, text_run(f"({number})")) + '</w:tr></w:tbl>')
 
 
 def where_list(definitions: list[tuple[str, str]], *, lead: str = "where") -> str:
@@ -474,7 +491,11 @@ def _cell_xml(cell: Cell, width_twips: int, *, header: bool) -> str:
     shading = '<w:shd w:val="clear" w:color="auto" w:fill="D9D9D9"/>' if header else ""
     justification = f'<w:jc w:val="{_ALIGNMENTS[cell.align]}"/>' if cell.align != "left" else ""
     runs = inline(cell.text, bold=header or cell.bold)
-    content = f'<w:p><w:pPr><w:pStyle w:val="{STYLES["table_text"]}"/>{justification}<w:keepNext/></w:pPr>{runs}</w:p>'
+    # Keep the header with the first row, but let body rows paginate. Chaining
+    # every cell to the next paragraph also chains adjacent tables and creates
+    # large empty areas in Word and LibreOffice.
+    keep_next = '<w:keepNext/>' if header else '<w:keepNext w:val="0"/>'
+    content = f'<w:p><w:pPr><w:pStyle w:val="{STYLES["table_text"]}"/>{justification}{keep_next}</w:pPr>{runs}</w:p>'
     return f'<w:tc><w:tcPr><w:tcW w:w="{width_twips}" w:type="dxa"/>{span}{shading}<w:vAlign w:val="center"/></w:tcPr>{content}</w:tc>'
 
 
@@ -483,6 +504,7 @@ def data_table(
     rows: list[list[Cell]],
     *,
     column_widths: list[int] | None = None,
+    keep_rows_together: bool = False,
 ) -> str:
     """A bordered grid with a repeating header row.
 
@@ -526,6 +548,8 @@ def data_table(
             parts.append(_cell_xml(cell, width, header=is_header))
             offset += cell.span
         row_properties = "<w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>" if is_header else ""
+        if keep_rows_together and not is_header:
+            row_properties = "<w:trPr><w:cantSplit/></w:trPr>"
         return f"<w:tr>{row_properties}{''.join(parts)}</w:tr>"
 
     body = row_xml(header, is_header=True) + "".join(row_xml(row, is_header=False) for row in rows)

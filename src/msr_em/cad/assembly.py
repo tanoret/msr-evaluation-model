@@ -1,46 +1,18 @@
-"""Positioning component geometries into one coherent plant layout.
+"""Place equipment in plant areas and route pipes between their actual nozzles.
 
-Why this module exists
----------------------
-``cad_viz._component_positions`` lays the plant out from a 60-entry table of hardcoded zone centres
-and then arranges components inside a zone on a circle or a grid "for clarity". The result has two
-defects this module removes:
+The default arrangement groups the reactor, primary and intermediate heat
+transport, power conversion, drain tanks, and support systems. Reactor internals
+belong to their vessel. The drain cell is below the reactor floor. Open building
+cutaways are dimensioned from the equipment and included in CAD exports.
 
-1. **The primary loop was not in flow order.** Components were placed in whatever order
-   ``defaultdict`` iteration produced, so the picture showed a pump downstream of the heat exchanger
-   as often as upstream. Here the loop is laid out on a circle in the order returned by
-   :meth:`msr_em.topology.PlantTopology.primary_loop_flow_order`, and each component is yawed so its
-   outlet nozzle faces the next component in the flow. The loop is therefore *physically* sequential:
-   walk it in the model and you walk it in the direction the salt goes.
-2. **Interfaces were lines between component centres.** A ``Scatter3d`` from centroid to centroid
-   passes straight through both vessels and has no diameter. Here every interface becomes a swept
-   solid between two *nozzles*, with the bore derived from the interface's own flow, and the end cap
-   centres land exactly on the two port positions — which is what
-   ``tests/test_cad_geometry.py::test_pipe_runs_land_exactly_on_the_ports_they_connect`` asserts.
+Area adjacency, envelope proportions, and building dimensions are conceptual
+arrangement assumptions. Pipe routes are checked against independent equipment
+envelopes. Pipe-to-pipe interference and structural penetration design require
+separate checks. Functional and internal connections remain in the interface
+inventory without being drawn as process piping.
 
-Layout algorithm, stated plainly
---------------------------------
-* Primary loop on a circle whose radius is set by the sum of the loop components' footprints, so the
-  loop grows when the equipment does instead of overlapping.
-* Everything else on concentric rings outside the loop, ordered by ``(system_id, tag)`` so the layout
-  is deterministic and a diff between two runs is meaningful.
-* Containment is built **last**, sized from the bounding box of everything already placed plus a
-  clearance. That is the one dimension in the whole geometry package that is derived from the layout
-  rather than from a component attribute or an assumption.
-
-Honest limits
--------------
-* **No clash detection.** Nothing checks that a pipe run misses a vessel, or that two rings do not
-  overlap in elevation. Runs are routed as short polylines between nozzles and will pass through
-  solids. :attr:`PlantAssembly.unrouted_interfaces` records runs that could not be built at all, not
-  runs that are geometrically silly.
-* **Nozzles are shared.** ``InterfaceSpec`` does not say which nozzle it lands on, and the default
-  package gives the reactor vessel seven interfaces against four modelled nozzles. Ports are handed
-  out round-robin and :attr:`PlantAssembly.shared_nozzle_count` reports how often a nozzle had to be
-  reused. That number is a measure of missing source data, not of a bug here.
-* **No elevations from a real arrangement drawing.** Every component sits with its base on grade
-  (``z = 0``). Real plants set pump suction elevation from NPSH and drain-tank elevation from gravity
-  drain-down; neither is computed anywhere in this repository.
+The radial layout is retained through ``LayoutOptions(mode="radial")`` for
+reproducing earlier assemblies.
 """
 
 from __future__ import annotations
@@ -48,13 +20,15 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from typing import Literal
 
 import numpy as np
 
 from msr_em.models import ComponentSpec, InterfaceSpec, PlantDesignPackage
 from msr_em.topology import TopologyBuilder
 
-from .geometry import ComponentGeometry, ComponentGeometryBuilder, Port, PortRole, SizingAssumptions
+from .arrangement import PlantArea, arrange_equipment, building_solids, compact_accessory, is_reactor_part, reactor_part
+from .geometry import ComponentGeometry, ComponentGeometryBuilder, NamedSolid, Port, PortRole, SizingAssumptions
 from .primitives import DEFAULT_SEGMENTS, BoundingBox, FloatArray, Mesh, pipe_along_path
 
 __all__ = [
@@ -71,12 +45,13 @@ __all__ = [
 class LayoutOptions:
     """Spacing knobs for the layout. Every one of them is an assumption about plant arrangement."""
 
-    #: Gap added to each loop component's footprint when sizing the loop circle.
-    loop_clearance_m: float = 4.0
+    mode: Literal["plant", "radial"] = "plant"
+    #: Minimum separation between independent equipment envelopes.
+    loop_clearance_m: float = 2.0
     #: Floor on the loop circle radius, so a two-component loop is still a loop.
     minimum_loop_radius_m: float = 6.0
-    #: Radial spacing between the concentric rings that hold non-loop equipment.
-    ring_pitch_m: float = 12.0
+    #: Service corridor width in plant mode; radial ring spacing in legacy mode.
+    ring_pitch_m: float = 6.0
     #: Gap between the outermost placed equipment and the containment wall.
     containment_clearance_m: float = 8.0
     #: Straight stub pushed out of a nozzle before the run is allowed to turn.
@@ -87,6 +62,8 @@ class LayoutOptions:
     loop_arc_points: int = 3
 
     def __post_init__(self) -> None:
+        if self.mode not in ("plant", "radial"):
+            raise ValueError("layout mode must be plant or radial")
         for name in ("loop_clearance_m", "minimum_loop_radius_m", "ring_pitch_m", "containment_clearance_m", "pipe_stub_m"):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value <= 0.0:
@@ -102,6 +79,8 @@ class PlacedComponent:
     geometry: ComponentGeometry
     on_primary_loop: bool = False
     flow_index: int | None = None
+    parent_tag: str | None = None
+    area_id: str = ""
 
     @property
     def tag(self) -> str:
@@ -185,6 +164,8 @@ class PlantAssembly:
     primary_loop_reason: str
     shared_nozzle_count: int
     segments: int
+    areas: tuple[PlantArea, ...] = ()
+    structures: tuple[NamedSolid, ...] = ()
 
     # -- construction ------------------------------------------------------ #
 
@@ -234,6 +215,20 @@ class PlantAssembly:
             grouped.setdefault(item.system_id, []).append(item)
         return {key: tuple(sorted(value, key=lambda item: item.tag)) for key, value in sorted(grouped.items())}
 
+    def component_envelope_clearances(self) -> tuple[tuple[str, str, float], ...]:
+        """All component pairs and their envelope gaps, sorted by gap and tag.
+
+        This is a broad-phase layout diagnostic. A zero gap identifies envelopes
+        that touch or overlap; it does not establish a solid-to-solid clash.
+        """
+        components = sorted((item for item in self.components if item.parent_tag is None), key=lambda item: item.tag)
+        result: list[tuple[str, str, float]] = []
+        for index, first in enumerate(components):
+            for second in components[index + 1 :]:
+                gap = first.geometry.bounds.clearance_to(second.geometry.bounds)
+                result.append((first.tag, second.tag, gap))
+        return tuple(sorted(result, key=lambda item: (item[2], item[0], item[1])))
+
     def pipe_run(self, interface_tag: str) -> PipeRun:
         for item in self.pipe_runs:
             if item.interface_tag == interface_tag:
@@ -244,6 +239,7 @@ class PlantAssembly:
     def bounding_box(self) -> BoundingBox:
         boxes = [item.geometry.bounds for item in self.components]
         boxes.extend(item.mesh.bounds for item in self.pipe_runs)
+        boxes.extend(item.mesh.bounds for item in self.structures)
         return BoundingBox.union(boxes)
 
     def total_mesh(self) -> Mesh:
@@ -254,6 +250,7 @@ class PlantAssembly:
         sum over shells rather than 2.
         """
         parts: list[Mesh] = [item.geometry.mesh() for item in self.components]
+        parts.extend(item.mesh for item in self.structures)
         parts.extend(item.mesh for item in self.pipe_runs)
         return Mesh.concatenate(parts)
 
@@ -280,6 +277,8 @@ class PlantAssembly:
                 rows.append((f"{geometry.tag}_{solid.role}", description, solid.mesh))
         for run in self.pipe_runs:
             rows.append((f"{run.interface_tag}_pipe", f"routed pipe {run.source_tag} to {run.target_tag}, {run.medium}", run.mesh))
+        for index, solid in enumerate(self.structures):
+            rows.append((f"building_{index}_{solid.role}", f"assumed building arrangement, {solid.material}", solid.mesh))
         return tuple(rows)
 
     def assumed_dimension_count(self) -> int:
@@ -374,14 +373,26 @@ class PlantAssemblyBuilder:
         """
         radius = self._loop_radius(geometries)
         count = len(geometries)
-        placed: list[ComponentGeometry] = []
-        for index, geometry in enumerate(geometries):
-            theta = 2.0 * math.pi * index / max(count, 1)
-            origin = np.array([radius * math.cos(theta), radius * math.sin(theta), 0.0], dtype=np.float64)
-            placed.append(geometry.placed(origin, yaw_rad=theta + math.pi / 2.0))
-        return placed, radius
+        # Arc length alone does not bound the gap between unequal equipment envelopes.
+        # Check the placed geometry and enlarge the circle until every pair clears.
+        for _ in range(128):
+            placed = []
+            for index, geometry in enumerate(geometries):
+                theta = 2.0 * math.pi * index / max(count, 1)
+                origin = np.array([radius * math.cos(theta), radius * math.sin(theta), 0.0], dtype=np.float64)
+                placed.append(geometry.placed(origin, yaw_rad=theta + math.pi / 2.0))
+            bounds = [item.bounds for item in placed]
+            if all(a.clearance_to(b) >= self.layout.loop_clearance_m for index, a in enumerate(bounds) for b in bounds[index + 1 :]):
+                return placed, radius
+            radius *= 1.15
+        raise ValueError("could not find a primary loop layout with the requested envelope clearance")
 
-    def _place_outer(self, geometries: Sequence[ComponentGeometry], start_radius_m: float) -> list[ComponentGeometry]:
+    def _place_outer(
+        self,
+        geometries: Sequence[ComponentGeometry],
+        start_radius_m: float,
+        occupied: Sequence[ComponentGeometry] = (),
+    ) -> list[ComponentGeometry]:
         """Place non-loop equipment on concentric rings outside the loop.
 
         Ring capacity is the circumference divided by the ring pitch, so an outer ring holds more than
@@ -391,18 +402,26 @@ class PlantAssemblyBuilder:
         placed: list[ComponentGeometry] = []
         ring = 0
         slot = 0
+        occupied_bounds = [item.bounds for item in occupied]
         for geometry in geometries:
-            radius = start_radius_m + ring * self.layout.ring_pitch_m
-            capacity = max(4, int(2.0 * math.pi * radius / self.layout.ring_pitch_m))
-            if slot >= capacity:
-                ring += 1
-                slot = 0
+            for _ in range(10000):
                 radius = start_radius_m + ring * self.layout.ring_pitch_m
                 capacity = max(4, int(2.0 * math.pi * radius / self.layout.ring_pitch_m))
-            theta = 2.0 * math.pi * slot / capacity
-            origin = np.array([radius * math.cos(theta), radius * math.sin(theta), 0.0], dtype=np.float64)
-            placed.append(geometry.placed(origin, yaw_rad=theta))
-            slot += 1
+                if slot >= capacity:
+                    ring += 1
+                    slot = 0
+                    continue
+                theta = 2.0 * math.pi * slot / capacity
+                origin = np.array([radius * math.cos(theta), radius * math.sin(theta), 0.0], dtype=np.float64)
+                candidate = geometry.placed(origin, yaw_rad=theta)
+                slot += 1
+                bounds = candidate.bounds
+                if all(bounds.clearance_to(other) >= self.layout.loop_clearance_m for other in occupied_bounds):
+                    placed.append(candidate)
+                    occupied_bounds.append(bounds)
+                    break
+            else:
+                raise ValueError(f"could not place {geometry.tag} with the requested envelope clearance")
         return placed
 
     # -- routing ----------------------------------------------------------- #
@@ -497,6 +516,8 @@ class PlantAssemblyBuilder:
         loop_reason = topology.primary_loop_reason
 
         builder = ComponentGeometryBuilder(segments=self.segments, assumptions=self.assumptions)
+        if self.layout.mode == "plant":
+            return self._build_plant(builder, loop_tags, loop_reason)
         loop_specs = list(flow_order)
         deferred = [spec for spec in self.package.components if spec.kind == "containment"]
         deferred_tags = {spec.tag for spec in deferred}
@@ -511,7 +532,7 @@ class PlantAssemblyBuilder:
         start_radius = loop_radius + loop_extent / 2.0 + self.layout.ring_pitch_m
 
         outer_geometries = [builder.build(spec) for spec in outer_specs]
-        placed_outer = self._place_outer(outer_geometries, start_radius)
+        placed_outer = self._place_outer(outer_geometries, start_radius, occupied=placed_loop)
 
         placed: list[PlacedComponent] = [
             PlacedComponent(geometry=geometry, on_primary_loop=True, flow_index=index) for index, geometry in enumerate(placed_loop)
@@ -522,7 +543,7 @@ class PlantAssemblyBuilder:
         # dimension in the package, and the reason containment is built after everything else.
         if deferred:
             envelope = BoundingBox.union(item.geometry.bounds for item in placed)
-            horizontal = 0.0 if envelope.is_empty else float(max(abs(envelope.minimum[:2]).max(), abs(envelope.maximum[:2]).max()))
+            horizontal = max((float(np.linalg.norm(item.geometry.mesh().vertices[:, :2], axis=1).max()) for item in placed), default=0.0)
             vertical = 0.0 if envelope.is_empty else float(envelope.maximum[2])
             containment_builder = replace(
                 builder,
@@ -568,6 +589,109 @@ class PlantAssemblyBuilder:
             primary_loop_reason=loop_reason,
             shared_nozzle_count=allocator.shared,
             segments=self.segments,
+        )
+
+    def _build_plant(self, builder: ComponentGeometryBuilder, loop_tags: tuple[str, ...], loop_reason: str) -> PlantAssembly:
+        specs = {spec.tag: spec for spec in self.package.components}
+        vessel_spec = next((s for s in specs.values() if s.kind == "reactor_vessel"), None)
+        vessel = builder.build(vessel_spec) if vessel_spec else None
+        children = [s for s in specs.values() if vessel and is_reactor_part(s)]
+        child_tags = {s.tag for s in children}
+        equipment = [
+            compact_accessory(builder.build(s), s, self.segments)
+            for s in specs.values()
+            if s.kind != "containment" and s.tag not in child_tags
+        ]
+        arranged, areas, assignment = arrange_equipment(equipment, specs, self.layout.loop_clearance_m, self.layout.ring_pitch_m)
+        order = {tag: i for i, tag in enumerate(loop_tags)}
+        placed = [PlacedComponent(g, g.tag in order, order.get(g.tag), area_id=assignment[g.tag]) for g in arranged]
+        if vessel:
+            host = next(p.geometry for p in placed if p.tag == vessel.tag)
+            for index, spec in enumerate(children):
+                geometry = reactor_part(spec, vessel, index, self.segments).placed(host.origin)
+                placed.append(PlacedComponent(geometry, parent_tag=host.tag, area_id="reactor"))
+        nuclear = [p for p in placed if p.area_id in ("reactor", "primary", "drain")]
+        if nuclear:
+            bounds = BoundingBox.union(p.geometry.bounds for p in nuclear)
+            center = bounds.center.copy()
+            center[2] = bounds.minimum[2] - 0.5
+            radius = max(float(np.linalg.norm(p.geometry.mesh().vertices[:, :2] - center[:2], axis=1).max()) for p in nuclear)
+            containment_builder = replace(
+                builder,
+                containment_radius_m=radius + self.layout.containment_clearance_m,
+                containment_height_m=float(bounds.size[2]) + self.layout.containment_clearance_m,
+            )
+            placed.extend(
+                PlacedComponent(containment_builder.build(s).placed(center), area_id="reactor")
+                for s in specs.values()
+                if s.kind == "containment"
+            )
+        placed.sort(key=lambda p: (0, order[p.tag]) if p.tag in order else (1, p.area_id, p.tag))
+        by_tag = {p.tag: p for p in placed}
+        allocator = _NozzleAllocator()
+        runs, unrouted = [], []
+        from .routing import route_in_plant
+
+        for interface in sorted(self.package.interfaces, key=lambda i: i.tag):
+            source, target = by_tag.get(interface.source_tag), by_tag.get(interface.target_tag)
+            medium = interface.medium.lower()
+            non_pipe = any(word in medium for word in ("mechanical", "signal", "electrical", "radiation", "heat transfer", "rejected heat"))
+            reason = None
+            if source is None or target is None:
+                reason = "interface endpoint has no placed geometry"
+            elif (
+                non_pipe
+                or source.parent_tag
+                or target.parent_tag
+                or source.geometry.kind == "containment"
+                or target.geometry.kind == "containment"
+            ):
+                reason = "functional or internal connection; no external pipe is represented"
+            if reason:
+                unrouted.append(UnroutedInterface(interface.tag, interface.source_tag, interface.target_tag, reason))
+                continue
+            assert source is not None and target is not None
+            try:
+                src_role: PortRole = (
+                    "drain"
+                    if target.area_id == "drain" and source.area_id != "drain" and source.geometry.ports_with_role("drain")
+                    else "outlet"
+                )
+                src = allocator.take(source.geometry, src_role)
+                dst = allocator.take(target.geometry, "inlet")
+                bore = min(src.diameter_m, dst.diameter_m)
+                obstacles = [
+                    p.geometry.bounds
+                    for p in placed
+                    if p.tag not in (source.tag, target.tag) and p.parent_tag is None and p.geometry.kind != "containment"
+                ]
+                path = route_in_plant(src, dst, obstacles, self.layout.pipe_stub_m, bore, gravity=src_role == "drain")
+                runs.append(
+                    PipeRun(
+                        interface.tag,
+                        source.tag,
+                        target.tag,
+                        src.name,
+                        dst.name,
+                        medium,
+                        bore,
+                        path,
+                        pipe_along_path(path, bore / 2, self.segments),
+                    )
+                )
+            except ValueError as error:
+                unrouted.append(UnroutedInterface(interface.tag, source.tag, target.tag, str(error)))
+        return PlantAssembly(
+            self.package.variant_id,
+            tuple(placed),
+            tuple(runs),
+            tuple(unrouted),
+            loop_tags,
+            loop_reason,
+            allocator.shared,
+            self.segments,
+            areas,
+            building_solids(areas),
         )
 
     @staticmethod

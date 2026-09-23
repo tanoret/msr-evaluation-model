@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from msr_em.report import ooxml
 from msr_em.report.ooxml import Cell
@@ -157,6 +157,7 @@ class Table(Block):
     label: str | None = None
     column_widths: list[int] | None = None
     number: str = ""
+    keep_rows_together: bool = False
 
     def assign(self, counters: _Counters, labels: dict[str, str]) -> None:
         self.number = counters.next_table()
@@ -165,7 +166,10 @@ class Table(Block):
 
     def render(self, labels: dict[str, str]) -> str:
         return ooxml.table_caption(self.number, _resolve(self.caption, labels)) + ooxml.data_table(
-            self.header, self.rows, column_widths=self.column_widths
+            [replace(cell, text=_resolve(cell.text, labels)) for cell in self.header],
+            [[replace(cell, text=_resolve(cell.text, labels)) for cell in row] for row in self.rows],
+            column_widths=self.column_widths,
+            keep_rows_together=self.keep_rows_together,
         )
 
 
@@ -176,7 +180,7 @@ class Raw(Block):
     xml: str
 
     def render(self, labels: dict[str, str]) -> str:
-        return self.xml
+        return _resolve(self.xml, labels)
 
 
 def bullets(items: Iterable[str]) -> list[Block]:
@@ -302,9 +306,21 @@ class Report:
             for block in blocks:
                 block.assign(counters, labels)
 
-        rendered = [
-            self._section_opening(index) + "".join(block.render(labels) for block in blocks) for index, (_, blocks) in enumerate(plan)
-        ]
+        def render_section(index: int, blocks: Sequence[Block]) -> str:
+            if index <= len(self.chapters):
+                return self._section_opening(index) + "".join(block.render(labels) for block in blocks)
+            letter = self.appendices[index - len(self.chapters) - 1].letter
+            content = []
+            for block in blocks:
+                if isinstance(block, Heading):
+                    if block.level not in (2, 3, 4):
+                        raise DocumentError(f"appendix heading level {block.level} is unsupported")
+                    content.append(ooxml.paragraph(_resolve(block.text, labels), style=f"appendix_{letter}_{block.level - 1}", keep_next=True, keep_lines=True))
+                else:
+                    content.append(block.render(labels))
+            return self._section_opening(index) + "".join(content)
+
+        rendered = [render_section(index, blocks) for index, (_, blocks) in enumerate(plan)]
         split = len(plan) - len(self.appendices)
         return "".join(rendered[:split]), rendered[split:]
 

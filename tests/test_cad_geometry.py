@@ -430,7 +430,9 @@ def test_assembly_builds_from_the_default_package(assembly: PlantAssembly, defau
     assert total.volume() > 0.0
     assert assembly.total_material_volume_m3() > 0.0
     assert assembly.bounding_box.diagonal > 10.0, "a whole plant should span tens of metres"
-    assert assembly.bounding_box.minimum[2] == pytest.approx(0.0, abs=1.0e-6), "nothing should be placed below grade"
+    drain = next(p.geometry for p in assembly if p.geometry.kind == "drain_tank")
+    reactor = next(p.geometry for p in assembly if p.geometry.kind == "reactor_vessel")
+    assert drain.bounds.maximum[2] < reactor.bounds.minimum[2], "the drain tank cell must be below the reactor"
 
     by_system = assembly.by_system()
     assert set(by_system) == {spec.system_id for spec in default_package.components}
@@ -438,13 +440,7 @@ def test_assembly_builds_from_the_default_package(assembly: PlantAssembly, defau
 
 
 def test_primary_loop_is_laid_out_in_flow_order(assembly: PlantAssembly, default_package: PlantDesignPackage) -> None:
-    """The loop order must come from the topology, not from a table of literal coordinates.
-
-    ``cad_viz`` positions components from a hardcoded per-zone dictionary, so the primary loop appears
-    in whatever order the components happen to be listed. Here the order is
-    :meth:`~msr_em.topology.PlantTopology.primary_loop_flow_order`, and the components are spaced around
-    a circle in that order, which is the property asserted below via the angular sequence.
-    """
+    """Primary-loop ordering and physical connections follow the process topology."""
     from msr_em.topology import TopologyBuilder
 
     expected = [spec.tag for spec in TopologyBuilder(default_package).build().primary_loop_flow_order()]
@@ -455,10 +451,9 @@ def test_primary_loop_is_laid_out_in_flow_order(assembly: PlantAssembly, default
     assert [placed.tag for placed in on_loop] == expected
     assert [placed.flow_index for placed in on_loop] == list(range(len(expected)))
 
-    # Flow order must show up in the geometry: successive loop components advance monotonically in
-    # azimuth about the plant axis, which is what makes the picture agree with the process.
-    angles = [math.atan2(placed.geometry.origin[1], placed.geometry.origin[0]) % (2.0 * math.pi) for placed in on_loop]
-    assert angles == sorted(angles), f"loop components are not in azimuthal order: {angles}"
+    # Every consecutive process pair must have a physical routed connection.
+    pairs = {(run.source_tag, run.target_tag) for run in assembly.pipe_runs}
+    assert all((tag, expected[(i + 1) % len(expected)]) in pairs for i, tag in enumerate(expected))
 
     for placed in assembly:
         if not placed.on_primary_loop:
@@ -519,6 +514,27 @@ def test_layout_reacts_to_clearance_and_tessellation(default_package: PlantDesig
     )
     assert spread.bounding_box.diagonal > coarse.bounding_box.diagonal
     assert spread.component_count == coarse.component_count
+
+
+def test_component_envelope_clearances_are_reproducible(assembly: PlantAssembly) -> None:
+    """The CAD review lists every equipment pair in a stable order."""
+    from msr_em.cad.primitives import BoundingBox
+
+    left = BoundingBox(np.array([0.0, 0.0, 0.0]), np.array([1.0, 1.0, 1.0]))
+    right = BoundingBox(np.array([4.0, 5.0, 0.0]), np.array([5.0, 6.0, 1.0]))
+    touching = BoundingBox(np.array([1.0, 0.0, 0.0]), np.array([2.0, 1.0, 1.0]))
+    assert left.clearance_to(right) == pytest.approx(5.0)
+    assert not left.intersects(right)
+    assert left.clearance_to(touching) == 0.0
+    assert left.intersects(touching)
+    with pytest.raises(ValueError):
+        left.clearance_to(BoundingBox())
+
+    rows = assembly.component_envelope_clearances()
+    independent = sum(p.parent_tag is None for p in assembly)
+    assert len(rows) == independent * (independent - 1) // 2
+    assert rows == tuple(sorted(rows, key=lambda row: (row[2], row[0], row[1])))
+    assert all(gap >= 0.0 for _, _, gap in rows)
 
 
 def test_sizing_assumptions_are_validated_and_effective(default_package: PlantDesignPackage) -> None:

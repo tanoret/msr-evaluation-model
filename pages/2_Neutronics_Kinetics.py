@@ -147,7 +147,19 @@ rel_err = float(
 
 row3 = st.columns(5)
 delayed_groups = int(
-    row3[0].selectbox("Delayed-neutron groups", [1, 2, 3, 6, 8], index=[1, 2, 3, 6, 8].index(default_cfg.kinetics.delayed_groups))
+    row3[0].selectbox("Delayed-neutron groups", [1, 2, 3, 6], index=[1, 2, 3, 6].index(default_cfg.kinetics.delayed_groups))
+)
+transport_cells_per_region = st.select_slider(
+    "Precursor transport cells per region",
+    options=[1, 2, 4, 8, 16],
+    value=default_cfg.kinetics.transport_cells_per_region,
+    help="Refines salt transport while preserving each region's volume and transit time.",
+)
+time_integrator = st.selectbox(
+    "Kinetics time integration",
+    ["bdf2", "backward_euler"],
+    index=["bdf2", "backward_euler"].index(default_cfg.kinetics.time_integrator),
+    format_func=lambda value: "Second order BDF2" if value == "bdf2" else "Backward Euler",
 )
 time_step_min_s = float(
     row3[1].number_input(
@@ -267,6 +279,8 @@ if run_clicked:
             },
             kinetics={
                 "delayed_groups": delayed_groups,
+                "time_integrator": time_integrator,
+                "transport_cells_per_region": transport_cells_per_region,
                 "time_step_min_s": time_step_min_s,
                 "time_step_max_s": time_step_max_s,
                 "branch_refresh_threshold_pcm": branch_refresh_threshold_pcm,

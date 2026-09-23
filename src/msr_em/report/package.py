@@ -40,6 +40,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 import shutil
+import struct
 import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -47,6 +48,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
+from msr_em.report import ooxml
 from msr_em.report.ooxml import validate_styles
 
 __all__ = [
@@ -75,6 +77,7 @@ _APPENDIX_FOOTER = "word/footer7.xml"
 _RELATIONSHIPS_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _FOOTER_RELATIONSHIP = f"{_RELATIONSHIPS_NS}/footer"
 _FOOTER_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"
+_IMAGE_RELATIONSHIP = f"{_RELATIONSHIPS_NS}/image"
 
 
 class PackageError(RuntimeError):
@@ -161,6 +164,87 @@ class TemplateLayout:
         prologue = self.prologue
         for name, value in fields.items():
             prologue = _substitute_bookmark(prologue, name, value)
+        # REF fields retain a cached display value until Word updates them. Replace
+        # those values as well so the file is correct in viewers that never update.
+        def refresh_cached_text(match: re.Match[str]) -> str:
+            paragraph = match.group(0)
+            style = _style_of(paragraph)
+            field = None
+            if style == "TP-title":
+                field = "Title"
+            elif style == "TP-date":
+                field = "Date"
+            elif style in {"TP-jobnumber", "SignaturePage-jobnumber"}:
+                if "REF Revision" in paragraph or "Revision X" in paragraph:
+                    return ""
+                field = "Job_number"
+            elif style == "CP-jobnumber" and "Revision" in "".join(re.findall(r'<w:t[^>]*>(.*?)</w:t>', paragraph, re.DOTALL)):
+                return ""
+            if field is None or field not in fields:
+                return paragraph
+            value = escape(fields[field])
+            first = True
+
+            def replace_text(text_match: re.Match[str]) -> str:
+                nonlocal first
+                replacement = value if first else ""
+                first = False
+                return text_match.group(1) + replacement + text_match.group(3)
+
+            paragraph = re.sub(r'(<w:t(?:\s+[^>]*)?>)(.*?)(</w:t>)', replace_text, paragraph, flags=re.DOTALL)
+            return paragraph.replace("<w:noBreakHyphen/>", "")
+
+        prologue = re.sub(r'<w:p\b.*?</w:p>', refresh_cached_text, prologue, flags=re.DOTALL)
+        # The template stores a second author on the next paragraph inside the same bookmark.
+        # Remove that inherited author while preserving the affiliation and bookmark end.
+        if "Author" in fields:
+            prologue = re.sub(
+                r'<w:p\b[^>]*><w:pPr><w:pStyle w:val="CP-authors"/></w:pPr><w:r><w:t>Mauricio Tano</w:t></w:r></w:p>',
+                "",
+                prologue,
+                count=1,
+            )
+            title_author = re.search(r'<w:p\b(?:(?!</w:p>).)*REF Author(?:(?!</w:p>).)*</w:p>', prologue, re.DOTALL)
+            if title_author:
+                updated = title_author.group(0)
+                updated = updated.replace('<w:t>Samuel Walker</w:t>', f'<w:t>{escape(fields["Author"])}</w:t>')
+                updated = updated.replace('<w:t>,</w:t>', '')
+                updated = updated.replace('<w:t xml:space="preserve"> and</w:t>', '')
+                prologue = prologue[: title_author.start()] + updated + prologue[title_author.end() :]
+            prologue = re.sub(
+                r'<w:p\b[^>]*><w:pPr><w:pStyle w:val="TP-authors"/></w:pPr><w:r><w:t>Mauricio Tano</w:t></w:r></w:p>',
+                "",
+                prologue,
+                count=1,
+            )
+        prologue = prologue.replace('<w:t>Michelle T. Sharp</w:t>', '<w:t></w:t>')
+        prologue = prologue.replace('<w:t>Kip. L Kleimenhagen</w:t>', '<w:t></w:t>')
+        prologue = prologue.replace('<w:t xml:space="preserve">Kip. L </w:t>', '<w:t></w:t>')
+        prologue = prologue.replace('<w:t>Kleimenhagen</w:t>', '<w:t></w:t>')
+        if "Job_number" in fields:
+            prologue = re.sub(r'(<w:bookmarkEnd w:id="5"/>)(<w:r><w:t>]</w:t></w:r>)', r'\1', prologue, count=1)
+        return replace(self, prologue=prologue)
+
+    def with_generated_front_matter(self, generated: str) -> TemplateLayout:
+        """Replace the prior report's summary, contents, figures, and acronyms."""
+        opening = self.prologue.index("<w:body>") + len("<w:body>")
+        head, blocks = self.prologue[:opening], _split_blocks(self.prologue[opening:])
+        start = next(
+            (index for index, block in enumerate(blocks) if _style_of(block) == "HeadingFrontmatter" and ">Summary<" in block),
+            None,
+        )
+        if start is None:
+            raise PackageError("the template front matter has no Summary heading")
+        end = max(index for index, block in enumerate(blocks) if "<w:sectPr" in block)
+        if end <= start:
+            raise PackageError("the front matter has no closing section break")
+        prologue = head + "".join(blocks[:start]) + generated + "".join(blocks[end:])
+        opened = set(re.findall(r'<w:bookmarkStart w:id="(\d+)"', prologue))
+        closed = set(re.findall(r'<w:bookmarkEnd w:id="(\d+)"', prologue))
+        for identifier in closed - opened:
+            prologue = prologue.replace(f'<w:bookmarkEnd w:id="{identifier}"/>', "")
+        for identifier in sorted(opened - closed, key=int):
+            prologue += f'<w:bookmarkEnd w:id="{identifier}"/>'
         return replace(self, prologue=prologue)
 
 
@@ -468,6 +552,93 @@ def _add_content_types(content_types_xml: bytes, additions: str) -> bytes:
     return text.replace("</Types>", additions + "</Types>", 1).encode("utf-8")
 
 
+def _request_field_update(settings_xml: bytes) -> bytes:
+    """Ask Word to refresh TOC, figure list, references, and cached REF fields."""
+    text = settings_xml.decode("utf-8")
+    if "</w:settings>" not in text:
+        raise PackageError("word/settings.xml has no settings root closing tag")
+    text = re.sub(r'<w:updateFields\b[^>]*/>', "", text)
+    return text.replace("</w:settings>", '<w:updateFields w:val="true"/></w:settings>', 1).encode("utf-8")
+
+
+def _cache_bibliography(document: str, bibliography_xml: bytes) -> str:
+    """Populate readable field results before Word first opens the document.
+
+    Citation and bibliography field instructions remain editable. Their cached
+    results make the report complete in viewers that do not update Word fields.
+    """
+    namespace = "{http://schemas.openxmlformats.org/officeDocument/2006/bibliography}"
+    sources = {source.findtext(namespace + "Tag"): source
+               for source in ElementTree.fromstring(bibliography_xml).findall(namespace + "Source")}
+    tags = list(dict.fromkeys(re.findall(r" CITATION ([A-Za-z][A-Za-z0-9]+) ", document)))
+    entries: list[tuple[str, str]] = []
+    for tag in tags:
+        source = sources.get(tag)
+        if source is None:
+            raise PackageError(f"citation {tag} has no bibliography source")
+        def value(name: str) -> str:
+            return source.findtext(namespace + name, "")
+        people = source.findall(f".//{namespace}Person")
+        last_names = [person.findtext(namespace + "Last", "") for person in people]
+        corporate = source.findtext(f".//{namespace}Corporate", "")
+        title = value("Title")
+        author = (last_names[0] if len(last_names) == 1 else
+                  " & ".join(last_names) if len(last_names) == 2 else
+                  last_names[0] + " et al.") if last_names else corporate or value("Institution") or title
+        year = value("Year") or "n.d."
+        original = ooxml.citation_field(tag)
+        cached = ooxml._field(f" CITATION {tag} \\l 1033 ", result=f"({author}, {year})", dirty=False)
+        document = document.replace(original, cached)
+        authors = []
+        for person in people:
+            first = person.findtext(namespace + "First", "")
+            middle = person.findtext(namespace + "Middle", "")
+            initials = " ".join(part[0] + "." for part in (first + " " + middle).split() if part)
+            authors.append(person.findtext(namespace + "Last", "") + (", " + initials if initials else ""))
+        byline = ", ".join(authors) or corporate or value("Institution")
+        publication = ", ".join(filter(None, (value("JournalName"), value("Volume"), value("Issue"), value("Pages"))))
+        details = ". ".join(filter(None, (publication, value("Publisher"), value("StandardNumber"), value("URL"))))
+        entry = f"{byline + '. ' if byline else ''}({year}). {title}." + (f" {details}." if details else "")
+        entries.append((author.casefold() + year + title, entry))
+    if entries:
+        paragraphs = [ooxml.paragraph(entry, style="bibliography") for _, entry in sorted(entries)]
+        # One complex bibliography field spans all of its cached result paragraphs.
+        start = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> BIBLIOGRAPHY </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+        first_close = paragraphs[0].index('</w:pPr>') + len('</w:pPr>')
+        paragraphs[0] = paragraphs[0][:first_close] + start + paragraphs[0][first_close:]
+        paragraphs[-1] = paragraphs[-1].replace('</w:p>', '<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>')
+        document = document.replace(ooxml.bibliography_field(), ''.join(paragraphs))
+    return document
+
+
+def _figure_drawing(relationship_id: str, image_index: int, description: str, pixel_size: tuple[int, int]) -> str:
+    """Inline DrawingML picture sized to the template's text column."""
+    width = 5_852_160  # 6.4 inches, inside the 6.5-inch body width.
+    height = round(width * pixel_size[1] / pixel_size[0])
+    return (
+        '<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+        'distT="0" distB="0" distL="0" distR="0">'
+        f'<wp:extent cx="{width}" cy="{height}"/>'
+        f'<wp:docPr id="{100000 + image_index}" name="Report figure {image_index}" descr="{escape(description)}"/>'
+        '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        '<pic:nvPicPr><pic:cNvPr id="0" name="Figure"/><pic:cNvPicPr/></pic:nvPicPr>'
+        f'<pic:blipFill><a:blip r:embed="{relationship_id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+        f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm>'
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
+        '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>'
+    )
+
+
+def _embed_figure(body: str, placeholder: str, relationship_id: str, image_index: int, label: str, pixel_size: tuple[int, int]) -> str:
+    old = ooxml.paragraph(f"[{placeholder}]", style="figure_graphic", keep_next=True, keep_lines=True)
+    if body.count(old) != 1:
+        raise PackageError(f"figure placeholder for {label} occurs {body.count(old)} times")
+    new = old.replace(ooxml.inline(f"[{placeholder}]"), _figure_drawing(relationship_id, image_index, label, pixel_size))
+    return body.replace(old, new, 1)
+
+
 # --------------------------------------------------------------------------- #
 # Document properties
 # --------------------------------------------------------------------------- #
@@ -536,6 +707,8 @@ def write_report(
     appendices: Sequence[str] = (),
     appendix_letters: Sequence[str] = (),
     front_matter: dict[str, str] | None = None,
+    generated_front_matter: str | None = None,
+    figures: Sequence[tuple[str, str, bytes]] = (),
 ) -> Path:
     """Clone ``template`` into ``destination`` with ``body`` as the chapters and ``appendices`` after it.
 
@@ -554,6 +727,8 @@ def write_report(
     layout = read_layout(template)
     if front_matter:
         layout = layout.with_front_matter(front_matter)
+    if generated_front_matter is not None:
+        layout = layout.with_generated_front_matter(generated_front_matter)
     report = validate_styles(layout.styles)
     if not report.ok:
         raise PackageError(
@@ -571,7 +746,22 @@ def write_report(
             first_index=footer_index,
             first_relationship=relationship_index,
         )
+        figure_relationships: list[str] = []
+        figure_parts: dict[str, bytes] = {}
+        for image_index, (label, placeholder, png) in enumerate(figures, 1):
+            if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise PackageError(f"figure {label} is not a PNG")
+            relationship_id = f"rId{relationship_index + len(footers.relationship_ids) + image_index - 1}"
+            part = f"word/media/report_figure_{image_index}.png"
+            figure_parts[part] = png
+            figure_relationships.append(
+                f'<Relationship Id="{relationship_id}" Type="{_IMAGE_RELATIONSHIP}" Target="media/report_figure_{image_index}.png"/>'
+            )
+            pixel_size = struct.unpack(">II", png[16:24])
+            body = _embed_figure(body, placeholder, relationship_id, image_index, label, pixel_size)
+        relationships = footers.relationships + "".join(figure_relationships)
         document = layout.assemble(body, appendices, footers.relationship_ids)
+        document = _cache_bibliography(document, bibliography_xml)
         _reject_unbalanced_tags(document)
         _reject_invalid_body_children(document)
         _reject_unbalanced_bookmarks(document)
@@ -586,14 +776,18 @@ def write_report(
                 output.writestr(item.filename, replacements[item.filename])
             elif item.filename == _APP_PROPERTIES:
                 output.writestr(item.filename, _refresh_app_properties(source.read(item)))
-            elif item.filename == _DOCUMENT_RELS and footers.relationships:
-                output.writestr(item.filename, _add_relationships(source.read(item), footers.relationships))
+            elif item.filename == "word/settings.xml":
+                output.writestr(item.filename, _request_field_update(source.read(item)))
+            elif item.filename == _DOCUMENT_RELS and relationships:
+                output.writestr(item.filename, _add_relationships(source.read(item), relationships))
             elif item.filename == _CONTENT_TYPES and footers.overrides:
                 output.writestr(item.filename, _add_content_types(source.read(item), footers.overrides))
             else:
                 # Copy through without recompressing; the 5 MB of images dominate the archive.
                 output.writestr(item, source.read(item))
         for name, payload in footers.parts.items():
+            output.writestr(name, payload)
+        for name, payload in figure_parts.items():
             output.writestr(name, payload)
     shutil.move(str(staging), str(destination))
     return destination

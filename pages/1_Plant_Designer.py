@@ -16,10 +16,8 @@ from msr_em import (
     readiness_items,
     synthesize_design,
 )
-from msr_em.bim_3d import render_bim_html
+from msr_em.cad_ui import render_cad_layout, render_cad_workspace
 from msr_em.cad_viz import (
-    make_blueprint_figure,
-    make_cad_figure,
     make_control_simulation_plot,
     make_controls_sankey,
     make_instrumentation_heatmap,
@@ -100,10 +98,10 @@ detail_level = st.radio(
     options=["minimal", "standard", "detailed", "comprehensive"],
     index=1,  # Default to "standard"
     format_func=lambda x: {
-        "minimal": "Minimal (18-22 components, 7-12 systems) - Original behavior",
-        "standard": "Standard (50-80 components, 12-18 systems) - Recommended",
-        "detailed": "Detailed (100-150 components, 18-25 systems) - Engineering detail",
-        "comprehensive": "Comprehensive (200+ components, 25+ systems) - Full plant design",
+        "minimal": "Minimal · Major plant equipment",
+        "standard": "Standard · Equipment and reactor assemblies",
+        "detailed": "Detailed · Valves, instruments and support systems",
+        "comprehensive": "Comprehensive · Expanded equipment inventory",
     }[x],
     horizontal=False,
     help="Higher detail levels provide more realistic MSR plant designs but may take longer to visualize.",
@@ -112,11 +110,6 @@ detail_level = st.radio(
 package = synthesize_design(scope, detail_level=detail_level)
 profile = build_variant_profile(scope)
 export_bundle = build_export_bundle(scope, package)
-
-# Debug info to verify different detail levels generate different outputs
-st.info(
-    f"🔍 **Debug Info** - Detail Level: **{detail_level.upper()}** | Components: **{len(package.components)}** | Interfaces: **{len(package.interfaces)}** | Systems: **{len(package.systems)}**"
-)
 
 render_hero(
     "Autonomous plant baseline synthesis",
@@ -145,8 +138,6 @@ st.download_button(
     use_container_width=True,
 )
 
-blueprint_fig = make_blueprint_figure(package, scope)
-cad_fig = make_cad_figure(package, scope)
 network_fig = make_system_network(package)
 instr_fig = make_instrumentation_heatmap(package)
 controls_fig = make_controls_sankey(package)
@@ -193,32 +184,16 @@ with raw_tabs[0]:
 
 with raw_tabs[1]:
     st.subheader("Plant Layout and System Architecture")
-    st.caption("2D blueprint, parametric 3D view, system network, and interface flows")
-    c1, c2 = st.columns([1, 1.1])
-    with c1:
-        st.plotly_chart(blueprint_fig, use_container_width=True, config=PLOTLY_CONFIG)
-    with c2:
-        st.plotly_chart(cad_fig, use_container_width=True, config=PLOTLY_CONFIG)
-    d1, d2 = st.columns(2)
-    with d1:
-        st.plotly_chart(network_fig, use_container_width=True, config=PLOTLY_CONFIG)
-    with d2:
-        st.plotly_chart(flow_fig, use_container_width=True, config=PLOTLY_CONFIG)
-    st.info(
-        "The parametric layout views are generated from the Step 1 scope and Step 2 plant package for engineering visualization and interface review."
-    )
+    render_cad_layout(package)
+    with st.expander("System connections and process flows"):
+        d1, d2 = st.columns(2)
+        with d1:
+            st.plotly_chart(network_fig, use_container_width=True, config=PLOTLY_CONFIG)
+        with d2:
+            st.plotly_chart(flow_fig, use_container_width=True, config=PLOTLY_CONFIG)
 
 with raw_tabs[2]:
-    st.subheader("Professional 3D BIM Model")
-    st.caption("Production-ready Building Information Model with realistic materials, lighting, and interactive camera controls")
-
-    # Debug info for BIM rendering
-    st.info(
-        f"📊 **BIM Data** - Passing to renderer: {len(package.components)} components, {len(package.interfaces)} interfaces. Open browser console (F12) for detailed logs."
-    )
-
-    bim_html = render_bim_html(package, scope)
-    stc.html(bim_html, height=900, scrolling=False)
+    render_cad_workspace(package)
 
 with raw_tabs[3]:
     e1, e2 = st.columns(2)

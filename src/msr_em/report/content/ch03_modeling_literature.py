@@ -14,17 +14,15 @@ in them was checked against the source before it was written. The files read wer
 ``msr_em.numerics.inhour``, ``msr_em.numerics.integrators``, and ``STATUS.md``.
 
 Tables that state a number the platform holds are generated from the live objects rather than typed,
-for the reason given in :mod:`msr_em.report.content.tables`.
+for the reason given in :mod:tables.
 """
 
 from __future__ import annotations
 
-from msr_em import properties
 from msr_em.report.content import tables
 from msr_em.report.document import Chapter, Equation, Figure, Heading, Paragraph, Table, bullets
 from msr_em.report.ooxml import Cell
-from msr_em.step3_engine import FAST_BETA, THERMAL_BETA, THERMAL_LAMBDA
-from msr_em.step4_engine import _DECAY_HEAT_GROUPS, _decay_heat_fraction
+from msr_em.step3_engine import THERMAL_BETA, THERMAL_LAMBDA
 
 __all__ = ["chapter"]
 
@@ -34,7 +32,79 @@ def chapter() -> Chapter:
     _opening(out)
     _coupling(out)
     _kinetics(out)
+    _remaining_phenomena(out)
     return out
+
+
+def _remaining_phenomena(out: Chapter) -> None:
+    sections = (
+        (
+            "Thermal hydraulics",
+            "A system model closes mass, momentum, and energy balances over loop nodes. "
+            "Film correlations and wall conduction close the heat transfer terms. Spatial CFD can resolve "
+            "mixing and local wall temperatures. The present platform uses a lumped network, with its "
+            "design-point geometry and property correlations exposed in chapter 8.",
+        ),
+        (
+            "Salt properties",
+            "Density, heat capacity, viscosity, and conductivity set the thermal and "
+            "hydraulic response. The platform evaluates temperature-dependent correlations with stated "
+            "windows and uncertainty bands. Appendix B lists the values used in the reference case.",
+        ),
+        (
+            "Species transport",
+            "Advection, decay, transfer to surfaces, and removal determine the "
+            "distribution of mobile species. A resolved species model needs flow fields and boundary "
+            "transfer laws. The platform's off-gas and chemistry calculations use aggregate inventories "
+            "for design screening.",
+        ),
+        (
+            "Depletion and thermochemistry",
+            "Depletion changes nuclide inventories as power accumulates. "
+            "Chemical equilibrium connects those inventories to salt composition and corrosion state. "
+            "The current depletion and chemistry outputs are reduced-order projections and are reported "
+            "separately from the transient state.",
+        ),
+        (
+            "Structural response",
+            "Temperature and pressure create stress in the vessel and heat "
+            "exchanger. A screening calculation can rank components by stress ratio. A detailed assessment "
+            "needs component geometry, load combinations, and material data at the exposure conditions.",
+        ),
+        (
+            "Plant controls",
+            "Sensor measurements, control commands, and protection trips alter the "
+            "trajectory. The platform stores those connections in its design package and executes them "
+            "in the supervisory simulator. Chapter 9 reports the event sequence for a worked case.",
+        ),
+        (
+            "Evidence and validation",
+            "An analytical reference can verify a numerical solver. An "
+            "experimental benchmark tests the physical model. The platform records these as distinct "
+            "evidence types. Chapter 12 lists the present test and benchmark inventory.",
+        ),
+    )
+    for title, body in sections:
+        out.add(Heading(2, title), Paragraph(body))
+    out.add(
+        Heading(2, "Model fidelity map"),
+        Paragraph(
+            "Table {tab:ch03_fidelity_map} links each physical discipline to the formulation used in this study and to methods that resolve additional spatial detail. Later chapters present the equations and numerical results for the selected formulations."
+        ),
+        Table(
+            caption="Methods used in the platform and corresponding spatial analysis methods.",
+            header=[Cell("Discipline"), Cell("Platform method"), Cell("Detailed method")],
+            rows=[
+                [Cell("Neutronics"), Cell("Point kinetics and loop precursor balance"), Cell("Transport with precursor advection")],
+                [Cell("Thermal hydraulics"), Cell("Lumped salt and structure network"), Cell("Resolved flow and conjugate heat transfer")],
+                [Cell("Geometry"), Cell("Faceted parametric assembly"), Cell("Solid CAD with clearance and fabrication rules")],
+                [Cell("Chemistry"), Cell("Aggregate inventory proxies"), Cell("Species transport and equilibrium")],
+                [Cell("Structures"), Cell("Stress screening"), Cell("Finite element load analysis")],
+            ],
+            label="ch03_fidelity_map",
+            column_widths=[2000, 3520, 3840],
+        ),
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -107,10 +177,7 @@ def _coupling(out: Chapter) -> None:
             "off-gas system, and on whatever an online processing system removes. Burnup depends on the "
             "fission rate, which closes the loop."
         ),
-        Paragraph(
-            "Written as a system of residuals, one per field, the problem takes the form of Equation "
-            "({eq:ch03_coupled})."
-        ),
+        Paragraph("Written as a system of residuals, one per field, the problem takes the form of Equation ({eq:ch03_coupled})."),
         Equation(
             r"\begin{cases} F_{\phi}\left(\phi, T, \mathbf{u}, \mathbf{c}\right) = 0 \\ "
             r"F_{T}\left(\phi, T, \mathbf{u}, \mathbf{c}\right) = 0 \\ "
@@ -123,19 +190,16 @@ def _coupling(out: Chapter) -> None:
                 (r"\mathbf{u}", "salt velocity field, in m/s"),
                 (
                     r"\mathbf{c}",
-                    "vector of nuclide and species concentrations in mol per cubic metre, including the "
-                    "delayed neutron precursors",
+                    "vector of nuclide and species concentrations in mol per cubic metre, including the delayed neutron precursors",
                 ),
                 (r"F_{\phi}", "residual of the neutron balance, whose coefficients depend on $T$ and $\\mathbf{c}$"),
                 (
                     r"F_{T}",
-                    "residual of the energy balance, whose source depends on $\\phi$ and whose advection "
-                    "depends on $\\mathbf{u}$",
+                    "residual of the energy balance, whose source depends on $\\phi$ and whose advection depends on $\\mathbf{u}$",
                 ),
                 (
                     r"F_{u}",
-                    "residual of the momentum balance, whose buoyancy term depends on $T$ and whose "
-                    "properties depend on $\\mathbf{c}$",
+                    "residual of the momentum balance, whose buoyancy term depends on $T$ and whose properties depend on $\\mathbf{c}$",
                 ),
                 (
                     r"F_{c}",
@@ -154,8 +218,8 @@ def _coupling(out: Chapter) -> None:
             caption=(
                 "Dependency structure of the MSR modeling problem. Nodes are fields, arrows are "
                 "dependencies, and a cycle in the graph is a feedback loop that a solution strategy has "
-                "to close. Three cycles are marked: the thermal feedback cycle, the precursor drift "
-                "cycle, and the composition cycle."
+                "to close. The diagram shows thermal feedback and the coupling between salt flow and "
+                "precursor transport."
             ),
             label="ch03_coupling",
             placeholder="Directed graph with nodes for neutron flux, temperature, velocity, salt "
@@ -189,14 +253,7 @@ def _coupling(out: Chapter) -> None:
             ]
         ),
         Paragraph(
-            "The spread of time constants is what makes the problem stiff. In the platform's baseline "
-            "design the prompt neutron generation time is 3.5e-4 s, the delayed neutron decay constants "
-            "span 0.0124 1/s to 3.01 1/s, the core residence time is 1.80 s, the external loop transit "
-            "time is 1.80 s, and a core thermal capacity of 596 MJ/K against 400 MW thermal gives an "
-            "adiabatic heat-up rate of 0.67 K/s. Six orders of magnitude separate the fastest mode from "
-            "the slowest one of interest. A method that resolves the fastest mode explicitly needs "
-            "roughly five million steps to cover an hour of plant time, which is why both integrators in "
-            "`msr_em.numerics.integrators` are implicit."
+            "The spread of time scales makes the coupled equations stiff. The reference prompt generation time is 3.5e-4 s. The delayed-group decay constants range from 0.0124 to 3.01 inverse seconds. Core and external-loop transit times are each 1.80 s. A core thermal capacitance of 596 MJ/K at 400 MW corresponds to an adiabatic heating rate of 0.67 K/s. Implicit kinetics integration addresses rapidly decaying modes, while time-step refinement measures the accuracy of the resolved transient."
         ),
         Paragraph(
             "Two families of solution strategy are in use for the full problem. In an operator-split or "
@@ -229,20 +286,7 @@ def _coupling(out: Chapter) -> None:
             "chosen, and the criterion by which they should be judged."
         ),
         Paragraph(
-            "**Where the platform sits.** The platform implements the thermal feedback cycle and the "
-            "precursor drift cycle, and does not implement the composition cycle. In "
-            "`msr_em.step3_engine`, `_update_kinetics` assembles one backward Euler step over a single "
-            "coupled system of 37 unknowns, being one power plus six delayed groups on each of six loop "
-            "regions, so power and the precursor field advance together rather than in sequence. "
-            "Temperature feedback enters through `FeedbackCoefficients` and the primary flow fraction "
-            "scales the advection operator, so both cycles close within a step. The composition cycle is "
-            "absent. `run_depletion_case` is an uncoupled bookkeeping calculation whose output is never "
-            "returned to the transient, and salt properties are evaluated as functions of temperature "
-            "alone. Coupling between the two engines is one-way, since `run_step4_analysis` accepts a "
-            "`step3_bundle` argument while `run_step3_analysis` accepts nothing from step 4. The "
-            "platform is therefore adequate for showing that a design self-regulates and responds to a "
-            "loss of flow, and is not adequate for any question whose answer depends on composition "
-            "change."
+            "The coupled transient calculation includes thermal feedback and circulating precursor transport. Power and all group inventories are advanced in one implicit BDF2 stage, with backward Euler startup and restarts. The engineering reference has eleven transport cells and six groups, giving 67 kinetic unknowns. Temperature supplies the reactivity feedback and flow scales the advection operator. Composition is held fixed during these transients. A separate depletion estimate does not alter the transient material state."
         ),
     )
 
@@ -284,8 +328,7 @@ def _kinetics(out: Chapter) -> None:
                 (r"\lambda_i", "decay constant of precursor group $i$, in 1/s"),
                 (
                     r"C_i",
-                    "concentration of precursor group $i$, carried in the same normalisation as $P$ so "
-                    "that it is also dimensionless",
+                    "concentration of precursor group $i$, carried in the same normalisation as $P$ so that it is also dimensionless",
                 ),
             ],
         ),
@@ -297,48 +340,29 @@ def _kinetics(out: Chapter) -> None:
                 (r"\beta_i", "delayed neutron fraction of group $i$, dimensionless"),
                 (
                     r"\beta_{\mathrm{eff}}",
-                    "the sum of the $\\beta_i$ for a static fuel; for a circulating fuel it is smaller, "
-                    "as section 3.2.2 derives",
+                    "the sum of the $\\beta_i$ for a static fuel; for a circulating fuel it is smaller, as section 3.2.2 derives",
                 ),
             ],
         ),
         Paragraph(
-            "The equilibrium condition of Equations ({eq:ch03_pk_power}) and ({eq:ch03_pk_precursor}) "
-            "at zero reactivity is $C_i = \\beta_i P / (\\Lambda \\lambda_i)$. That normalisation is the "
-            "usual place an implementation goes wrong, because omitting the $\\Lambda$ scales the "
-            "delayed source by a factor of order 3e-4 and the power collapses within a step. "
-            "`solve_point_kinetics` in `msr_em.numerics.integrators` uses that equilibrium as its "
-            "default initial condition and `tests/test_numerics.py` asserts that the default condition "
-            "does not drift."
+            "At zero reactivity, the stationary point-kinetics state satisfies $C_i=\\beta_iP/(\\Lambda\\lambda_i)$. Substitution into the power balance cancels prompt loss and delayed production exactly. This identity defines the initial precursor state for the stationary reference problem and verifies the normalization of the delayed source."
         ),
         Paragraph(
-            "The group constants are experimental data. The six-group representation and the "
-            "measurements behind it are due to Keepin [@Kee65], and every modern evaluation is a "
-            "refitting of the same class of experiment. Table {tab:ch03_dnp_thermal} gives the set the "
-            "platform uses for a thermal spectrum concept, read from the live arrays `THERMAL_BETA` and "
-            "`THERMAL_LAMBDA` in `msr_em.step3_engine` so that the table cannot disagree with the model."
+            "The six-group delayed-neutron representation originates in measurements of precursor decay following fission [@Kee65]. Table {tab:ch03_dnp_thermal} gives the thermal-spectrum parameter set used here. The same yields and decay constants define the numerical experiments in the subsequent kinetics chapter."
         ),
         tables.delayed_neutron_groups(
             list(zip(THERMAL_BETA.tolist(), THERMAL_LAMBDA.tolist(), strict=True)),
             label="ch03_dnp_thermal",
         ),
         Paragraph(
-            f"The total delayed neutron fraction of that set is {float(THERMAL_BETA.sum()):.6g}. A "
-            "separate array, `FAST_BETA`, holds a fast-spectrum set whose total is "
-            f"{float(FAST_BETA.sum()):.6g}, roughly half the thermal value, which is the expected "
-            "consequence of fissioning plutonium and higher actinides rather than uranium-235. The "
-            "platform selects between the two on `neutron_spectrum` alone. Neither array is traced to a "
-            "named evaluated nuclear data file release, and `STATUS.md` records that gap as absent "
-            "rather than unvalidated, because the values are present and only their provenance is "
-            "missing. A user who needs kinetics data for a licensing calculation should replace both "
-            "arrays with a cited evaluation."
+            "The prescribed thermal delayed yield totals 0.006502. The fast-spectrum set totals 0.00319. These values define the reactivity scale in the reduced model. The numerical studies retain the selected data while varying the discretization."
         ),
         Paragraph(
-            "The function `_condense` reduces the six-group set to one, two, three, or eight groups on "
-            "request, conserving the total fraction and taking a fraction-weighted mean of the decay "
-            "constants within each merged block. Condensation preserves the total delayed source at "
-            "steady state and does not preserve the shape of the transient response, so a condensed set "
-            "is a speed option and not an equivalent model."
+            "The function condense combines the six-group source into one, two, or three groups. "
+            "The full six-group source remains available. Each reduced group retains the sum of its "
+            "component yields. Its decay constant is the yield-weighted harmonic mean. This choice "
+            "preserves equilibrium precursor inventory and the leading delayed term in the "
+            "low-frequency inhour expansion. Chapter 7 gives the equations and conservation checks."
         ),
         Paragraph(
             "For a step change in reactivity the system of Equations ({eq:ch03_pk_power}) and "
@@ -359,14 +383,7 @@ def _kinetics(out: Chapter) -> None:
             ],
         ),
         Paragraph(
-            "With $N$ delayed groups Equation ({eq:ch03_inhour}) has $N+1$ real roots that interlace the "
-            "negative decay constants, so exactly one root lies above the smallest $-\\lambda_i$ and "
-            "that root is the dominant one. `inhour_period` in `msr_em.numerics.inhour` exploits the "
-            "interlacing to bracket the dominant root and bisect on it, rather than using a general root "
-            "finder that could be thrown across a pole. The same property gives a physical statement "
-            "worth recording: the negative period is bounded below by the longest-lived precursor no "
-            "matter how negative the reactivity, so no scram produces an arbitrarily short negative "
-            "period, and `inhour_reactivity` raises rather than extrapolating when asked for one."
+            "For positive delayed-group yields, the inhour roots interlace the negative decay constants. The dominant root lies above the least negative decay pole. Bracketing within that interval isolates the physically relevant asymptotic rate. At strongly negative reactivity, the dominant decay approaches the longest-lived precursor rate. This behavior provides an analytical check on subcritical kinetics."
         ),
         Heading(3, "The circulating fuel modification"),
         Paragraph(
@@ -387,8 +404,7 @@ def _kinetics(out: Chapter) -> None:
                 (r"D_t", "effective turbulent diffusivity of the precursor in the salt, in square metres per second"),
                 (
                     r"S",
-                    "normalised fission source density in 1 per cubic metre per second, nonzero only where "
-                    "fuel is being fissioned",
+                    "normalised fission source density in 1 per cubic metre per second, nonzero only where fuel is being fissioned",
                 ),
                 (r"\mathbf{r}", "position vector in m"),
                 (r"\lambda_i", "decay constant of group $i$ in 1/s"),
@@ -441,8 +457,7 @@ def _kinetics(out: Chapter) -> None:
                 (r"\lambda_i", "decay constant of group $i$ in 1/s"),
                 (
                     r"\beta_{\mathrm{eff},i}/\beta_i",
-                    "reduction factor for group $i$, dimensionless and bounded between "
-                    "$\\tau_c/(\\tau_c+\\tau_l)$ and 1",
+                    "reduction factor for group $i$, dimensionless and bounded between $\\tau_c/(\\tau_c+\\tau_l)$ and 1",
                 ),
             ],
         ),
@@ -557,10 +572,12 @@ def _kinetics(out: Chapter) -> None:
             "rather than by one in local equilibrium with the flux."
         ),
         Equation(
-            r"\frac{1}{v_g}\frac{\partial \phi_g}{\partial t} = \nabla \cdot D_g \nabla \phi_g "
-            r"- \Sigma_{r,g}\phi_g + \sum_{g'} \Sigma_{s,g' \rightarrow g}\phi_{g'} "
-            r"+ \chi_{p,g}\left(1 - \beta\right)\sum_{g'}\nu\Sigma_{f,g'}\phi_{g'} "
-            r"+ \chi_{d,g}\sum_i \lambda_i C_i",
+            r"""\begin{aligned}
+\frac{1}{v_g}\frac{\partial \phi_g}{\partial t} &= \nabla \cdot D_g \nabla \phi_g - \Sigma_{r,g}\phi_g \\
+&\quad + \sum_{g'} \Sigma_{s,g' \rightarrow g}\phi_{g'} \\
+&\quad + \chi_{p,g}\left(1 - \beta\right)\sum_{g'}\nu\Sigma_{f,g'}\phi_{g'} \\
+&\quad + \chi_{d,g}\sum_i \lambda_i C_i
+\end{aligned}""",
             label="ch03_multigroup",
             where=[
                 (r"\phi_g", "scalar flux of energy group $g$, in neutrons per square metre per second"),
@@ -584,26 +601,20 @@ def _kinetics(out: Chapter) -> None:
             "and cannot take from it."
         ),
         Paragraph(
-            "**Where the platform sits.** The platform stands on the second rung and does not attempt "
-            "the third or fourth. `synthesize_step3_basis` builds between one and six loop regions from "
-            "the scope, computes the core residence time as the core salt volume over the volumetric "
-            "flow, solves Equation ({eq:ch03_region_balance}) in `_precursor_equilibrium`, and sets "
-            "`KineticsBasis.flowing_beta_eff` to the importance-weighted delayed source that results. "
-            "For the baseline design this gives 0.004473 against a static 0.006502, a ratio of 0.688, "
-            "which is higher than the plug-flow value of 0.533 quoted above because the platform assigns "
-            "nonzero importance weights of 0.62, 0.18, 0.15, 0.08, and 0.02 to the five out-of-core "
-            "regions whereas the plug-flow reduction assumes zero. Those weights are literals in "
-            "`synthesize_step3_basis` and are not derived from an adjoint calculation, so the difference "
-            "between 0.688 and 0.533 is a modeling assumption and not a result. During a transient "
-            "`_update_kinetics` scales the advection operator by `state.primary_flow_frac`, so the "
-            "kinetics do respond to a pump coastdown. What the platform does not do is solve for the "
-            "flux: `STATUS.md` records neutron transport as absent, `StatePointSummary.transport_solved` "
-            "is false on every path, `keff` is returned as `None` rather than fabricated, and the flux "
-            "maps from `_generate_flux_maps` are an analytic shape of the form $(1 - r^{1.8})^{1.1}$ "
-            "radially and $\\cos^2(\\pi \\zeta / 2)$ axially. The kinetics model is therefore adequate "
-            "for a scoping study of transient response and for sizing a control system, and it is not "
-            "adequate for any statement about criticality, about local power peaking, or about a "
-            "reactivity coefficient, all of which require the transport solution the platform does not "
-            "perform."
+            "**Platform implementation.** The platform uses point kinetics coupled to a spatially "
+            "refined precursor network. kinetics-basis calculation creates physical salt regions from "
+            "the scope. transport-cell subdivision divides each circulating region into equal-volume "
+            "cells while preserving its volume and transit time. precursor equilibrium solution solves "
+            "the steady inventory balance on this mesh. The weighted delayed source determines "
+            "Kinetics Basis flowing beta eff. Chapter 7 reports the value from the current design "
+            "basis and compares spatial refinement against an analytical plug-flow case. "
+            "Region importance weights are prescribed model inputs. The drain tank is isolated "
+            "from the nominal circulating path. During a transient, coupled kinetics stage scales "
+            "the conservative advection operator by state primary flow frac. Fission production "
+            "is distributed across core cells in proportion to salt volume. This treatment connects "
+            "pump coastdown, precursor redistribution, delayed yield, and power response. "
+            "The exported history aggregates cell inventories into the original physical regions. "
+            "Flux maps use a prescribed spatial shape. The transport status and effective multiplication factor fields "
+            "separately identify whether an external neutron transport solution is available."
         ),
     )

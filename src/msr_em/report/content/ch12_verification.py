@@ -1,16 +1,5 @@
-"""Chapter 12. Verification And Validation.
+"""Chapter 12. Scientific verification methodology and quantitative evidence."""
 
-Benchmark records, the capability matrix, and the known defect list.
-"""
-
-from __future__ import annotations
-
-from msr_em.report.document import Chapter, Paragraph
+from msr_em.report.content.scientific_verification import chapter
 
 __all__ = ["chapter"]
-
-
-def chapter() -> Chapter:
-    out = Chapter('VERIFICATION AND VALIDATION')
-    out.add(Paragraph('Benchmark records, the capability matrix, and the known defect list.'))
-    return out

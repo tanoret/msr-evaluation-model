@@ -138,22 +138,11 @@ def _opening(out: Chapter) -> None:
             "input a higher-fidelity calculation needs."
         ),
         Paragraph(
-            "The platform is a single Python distribution with a Streamlit application over it. "
-            "{tab:ch01_inventory} gives its size, measured by walking the source tree while this document "
-            "was being built. The numbers are there to set expectations about what follows: this is a "
-            "working engineering tool of a definite size, not a sketch, and the report describes all of "
-            "it rather than a demonstration subset."
+            "The computational framework combines design synthesis, physical analysis, and geometric modeling. Table {tab:ch01_inventory} summarizes the model hierarchy and the principal inputs and outputs. The subsequent chapters state the governing equations, constitutive relations, solution procedures, and numerical results for each discipline."
         ),
         _inventory_table(),
         Paragraph(
-            "One structural decision about this document should be stated at the outset, because it "
-            "affects how every number in it should be read. The report is generated from the platform. "
-            "The chapters are Python modules under `msr_em.report.content`, and a chapter that states a "
-            "salt density, a delayed neutron fraction, a node count, or a peak temperature obtains it by "
-            "calling the platform while the document is being written. Nothing quantitative in this "
-            "report was typed. A number in the prose and the same number in a table cannot disagree, "
-            "because they are the same call. Section 4.10 describes the generator, and section 1.8 "
-            "states the conventions that follow from it."
+            "Quantitative results are reported with their physical inputs and numerical controls. Material tables are evaluated from the stated correlations. Transient tables and figures are calculated from the defined cases. Equations and independent reference solutions provide the basis for interpreting those values. This structure connects the design assumptions to the reported response."
         ),
     )
 
@@ -268,26 +257,15 @@ def _motivation(out: Chapter) -> None:
             ]
         ),
         Paragraph(
-            "The third commitment is the one that constrains the report. A reduced-order model that is "
-            "presented without its limits is worse than no model, because it invites a conclusion the "
-            "model cannot support. Each modeling chapter therefore ends with a statement of what the "
-            "model is not adequate for."
+            "Each modeling chapter states its governing assumptions and the conditions used for the reported cases. The numerical comparisons identify the observable and reference solution. This information defines how the result can be interpreted and reproduced."
         ),
         Paragraph(
-            "A fourth commitment is implicit in the first three and is worth naming, because it is the "
-            "one that shaped the software rather than the analysis. Every claim the platform makes about "
-            "itself is executable. A capability listed as verified names the test that verifies it, and "
-            "the continuous integration job parses that list, collects the named tests, and runs them. A "
-            "capability whose test has been renamed, skipped, or broken fails the build rather than "
-            "sitting in a table looking correct. Section 4.9 describes the mechanism and chapter 12 "
-            "reports what it currently says. The reason it is a commitment rather than a convenience is "
-            "that a claim surface which is only prose decays silently, and a reader has no way to detect "
-            "the decay from the document alone."
+            "The scientific evidence follows the mathematical structure of the models. Conservation identities assess transport and exchange assembly. Independent solutions assess algebra and integration. Refinement studies assess discretization error. Chapter 12 brings these comparisons together."
         ),
         Paragraph(
             "Taken together the four commitments determine the shape of the platform. A validated scope "
             "object at the front, a synthesis step that turns it into a plant, a property library with "
-            "provenance beneath everything, reduced-order physics on top, and a test-backed claim surface "
+            "provenance beneath everything, reduced-order physics on top, and a quantitative verification evidence "
             "wrapped around the whole. Every chapter from 4 onward describes one part of that shape."
         ),
     )
@@ -298,98 +276,35 @@ def _design_space(out: Chapter) -> None:
     out.add(
         Heading(2, "The design space and why it needs a schema"),
         Paragraph(
-            "The argument for a validated scope object is best made with the size of the space it "
-            "describes. The platform's design space is enumerated: every categorical choice a designer "
-            "makes is a field with a fixed option catalog, and the catalogs live in "
-            "`msr_scope_v1.catalogs`. Counting them while this document was built gives "
+            "The design space contains categorical choices for fuel form, salt family, neutron spectrum, moderator, primary configuration, heat transport, and power conversion. Continuous variables specify rated power and operating conditions. These choices are constrained by physical compatibility and by the information required for each analysis. The admissible combinations are described in Chapter 5."
             f"{axes} single-select axes carrying {options} options between them, plus "
             f"{len(MULTI_SELECT_CATALOGS)} multi-select catalogs from which any subset may be chosen. "
             f"The single-select axes alone admit {product:.3e} distinct combinations."
         ),
         Paragraph(
-            "That number is not a claim that the platform can analyze that many designs. It is the "
-            "opposite. Almost all of those combinations are physically incoherent, and the value of "
-            "enumerating the space is that incoherence becomes detectable. A chloride salt with a "
-            "graphite moderator in a thermal spectrum is a point in the space. So is a static fuel "
-            "concept with a freeze plug and a drain tank. So is a load-following mission with no controls "
-            "representation declared. Each of those is a combination that a spreadsheet would accept "
-            "without comment and that the schema rejects with a reason."
+            "Physical compatibility constrains the combinations of design choices. Fuel form determines whether precursor transport and fuel draining apply. Salt family and spectrum determine the applicable material and kinetic parameterization. Controls must be represented when the study includes demand changes. These conditions define a coherent case before the plant is synthesized."
         ),
         Paragraph(
-            "The rejection is the product. Chapter 5 gives the full rule set, and the pattern of every "
-            "rule is the same: a field that is declared implies a constraint on another field, the "
-            "constraint is written once as code, and it is enforced whenever a scope is validated. A "
-            "fluoride salt requires a declared lithium basis, because the lithium-6 content changes the "
-            "neutron balance and the tritium production by orders of magnitude and there is no sensible "
-            "default. A load-following mission requires a controls representation, because a "
-            "load-following transient without controls is a different transient. A licensing decision "
-            "context escalates the evidence requirements, because the same calculation is not the same "
-            "evidence in two different contexts. Each of those three is held by a named test in "
-            "`tests/test_scope_models.py`."
+            "Consistency conditions connect the design choices. A fluoride fuel requires a declared lithium isotopic basis because lithium absorption affects the neutron balance and tritium production. A load-following study requires a controls representation. The required evidence also depends on the intended use of the calculation. Applying these conditions before synthesis gives each analysis a defined physical basis."
         ),
         Paragraph(
-            "The second half of the argument is what happens after validation. A validated scope is not "
-            "yet a plant. It says that the fuel form is a circulating liquid, that the salt is a lithium "
-            "fluoride and beryllium fluoride mixture, that the spectrum is thermal with graphite in the "
-            "core, and that the target power is a particular number. It does not say how large the core "
-            "is, how much salt the loop holds, how fast the pump has to run, or how large the heat "
-            "exchanger has to be. Those follow, and the step that derives them is the design synthesis "
-            "of chapter 5. Synthesis is what turns a scope into something a physics model can be pointed "
-            "at, and it is the reason the platform can go from a set of categorical choices to a "
-            "transient result without a human filling in dimensions in between."
+            "Design synthesis converts the declared fuel form, salt, spectrum, moderator, power, and plant architecture into an engineering basis. It determines core size, salt inventory, nominal flow, heat-transfer area, and equipment dimensions. The resulting quantities supply the physical and geometric calculations described in later chapters."
         ),
         Paragraph(
-            "The consequence for the analyst is the one that motivated the work. A design change is a "
-            "change to one field of one object. Resynthesizing the plant and rerunning every analysis "
-            "takes seconds, and the result is internally consistent by construction, because every "
-            "dimension downstream of the changed field was recomputed rather than edited. Section 5.9 "
-            "demonstrates this on the reference case by perturbing a single scope field and tabulating "
-            "the two plants side by side, and chapter 13 does it across the whole workflow."
+            "A design comparison changes the declared inputs and repeats synthesis and analysis. Dimensions and inventories are recalculated from the same engineering relationships. This procedure keeps the plant description consistent across a parameter sweep. Chapter 5 gives a synthesis comparison, and Chapter 13 presents the integrated workflow."
         ),
     )
 
 
 def _milestone_scope(out: Chapter) -> None:
     out.add(
-        Heading(2, "Scope of this milestone"),
+        Heading(2, "Scope of the computational study"),
         Paragraph(
-            "This milestone covers the platform as a whole, from scope definition through hazard "
-            "identification. Table {tab:milestone_scope} lists each capability, the chapter that "
-            "describes it, and the status reported in the capability matrix of Chapter 12. The status "
-            "column is generated from the test suite, so a capability is reported as demonstrated only "
-            "where a passing test demonstrates it."
+            "The study covers design synthesis, geometric modeling, reactor kinetics, thermal hydraulics, transient response, sensitivity analysis, and structured hazard identification. The physical formulation uses prescribed composition and a reduced neutron amplitude model. Material correlations and transport closures provide the coefficients required by the balances. The geometric representation supplies a consistent spatial arrangement for the equipment and its connections."
         ),
         _milestone_scope_table(),
         Paragraph(
-            "Three limits on scope are stated here so that they are not mistaken for omissions later. "
-            "First, the platform does not perform depletion. Composition is treated as fixed within a "
-            "calculation, and the consequences of burnup are outside the current models. The literature "
-            "for coupling depletion to thermochemistry is reviewed in section 3.6 because it defines what "
-            "the next capability has to do, not because the platform does it."
-        ),
-        Paragraph(
-            "Second, the platform does not solve a transport or diffusion equation for the neutron flux. "
-            "Reactivity coefficients and kinetics parameters are taken as inputs or estimated from "
-            "correlations, and the kinetics model integrates the point kinetics equations. An interface "
-            "to OpenMC is present and is described in section 7.7, but a Monte Carlo calculation is an "
-            "optional external step and not part of the default workflow."
-        ),
-        Paragraph(
-            "Third, the computer-aided design (CAD) capability produces solid geometry and exports it in "
-            "neutral formats. It is dimensioned from the synthesized design and it is suitable for layout, "
-            "for interference checking, and as the starting point for a mesh. It is not a fabrication "
-            "model. No weld, no tolerance, and no fastener is represented."
-        ),
-        Paragraph(
-            "Those three limits are the boundary of the milestone, not a ranking of importance. Inside "
-            "the boundary the coverage is complete in the sense that matters for a design study: a scope "
-            "can be declared, validated, synthesized into a plant, given a geometry, given a kinetics "
-            "basis, solved at steady state, driven through a transient, swept for sensitivity, subjected "
-            "to a guideword hazard study, and exported as an artifact package, and every one of those "
-            "steps is exercised end to end on one design in chapter 13. The report is organized so that "
-            "a reader who wants the capability inventory can read chapter 1 and chapter 14, a reader who "
-            "wants the physics can read chapters 7 through 9, and a reader who wants to know whether to "
-            "trust a number can read chapter 12."
+            "The main accuracy studies address precursor spatial resolution, temporal integration, hydraulic closure, and mass-transfer accounting. Each study isolates one numerical choice. The integrated application cases then exercise the complete sequence with the same design basis. This arrangement permits a reader to connect a governing equation to a controlled verification result and then to its role in a plant transient."
         ),
     )
 
@@ -417,18 +332,11 @@ def _reference_case(out: Chapter) -> None:
             "passive drain path. Online processing of the salt is continuous."
         ),
         Paragraph(
-            "This is deliberately a conventional choice. It is the configuration family the MSRE "
-            "demonstrated [@Pri68] [@Orn68] and the one for which the property data is strongest "
-            "[@Can68] [@Rom17] [@Soh10] [@Mst23]. A reference case that exercised the least-supported "
-            "corner of the design space would make every result in the report harder to interpret, "
-            "because a disagreement with expectation could not be attributed. Chapter 2 surveys the wider "
-            "concept space and states which parts of it the schema can represent, and chapter 5 shows "
-            "that the synthesis pipeline responds correctly to a change of variant. The reference case is "
-            "where the report reports numbers; it is not the extent of what the platform accepts."
+            "The reference design uses a circulating fluoride fuel and graphite moderation. MSRE provides historical operating and physics evidence for this concept family [@Pri68] [@Orn68]. Published compilations provide the fluoride material correlations used in the present calculations [@Can68] [@Rom17] [@Soh10] [@Mst23]. Chapter 2 describes the broader concept space."
         ),
         Paragraph(
             "Two fields of the reference case deserve a note because they set expectations for later "
-            "chapters. The first is `online_processing`, which is declared continuous. That declaration "
+            "chapters. The first is online processing, which is declared continuous. That declaration "
             "is a statement of design intent, and the platform records it and carries it into the hazard "
             "study and the artifact package. It does not simulate the processing, because species "
             "transport is not implemented here and is left to the coupled framework [@Tan24] [@Wal234]. "
@@ -446,9 +354,7 @@ def _prior_work(out: Chapter) -> None:
     out.add(
         Heading(2, "Relationship to prior work"),
         Paragraph(
-            "The platform is not a substitute for the tools it feeds. Table {tab:tool_relationship} "
-            "states the relationship for each capability, because the distinction determines what a "
-            "result from the platform can be used for."
+            "Table {tab:tool_relationship} places the reduced evaluation models within a wider analysis workflow. The synthesized design and screening results define cases for more spatially resolved calculations."
         ),
         _tool_relationship_table(),
         Paragraph(
@@ -460,18 +366,7 @@ def _prior_work(out: Chapter) -> None:
             "standard deviation rather than resolved by choosing one. Section 4.5 describes how."
         ),
         Paragraph(
-            "The relationship to the NEAMS toolchain is worth stating in more detail, because it is the "
-            "relationship that most often determines what the platform should and should not do. MOOSE "
-            "and its nuclear applications are the reference implementation for coupled MSR multiphysics "
-            "[@Mar211], and the specific capabilities the platform does not attempt are the ones that "
-            "toolchain already has: multiphase species transport in a loop [@Tan24], equilibrium "
-            "thermochemistry through Thermochimica [@Pos211] [@Tan241], depletion-driven thermochemistry "
-            "[@Wal235], and species tracking with deposition and extraction [@Wal234] [@Wal212]. Where a "
-            "transient multiphysics calculation has been used to evaluate the effect of thermophysical "
-            "property choices [@Abo212], that is the calculation the platform's sensitivity study is a "
-            "cheap screen for, not a replacement of. The Virtual Test Bed [@Giu232] holds reference "
-            "models for several concepts and is the natural place to take a platform-generated design "
-            "when a high-fidelity answer is required."
+            "The NEAMS framework supports spatially resolved multiphysics studies of salt systems [@Mar211]. Relevant capabilities include multiphase species transport [@Tan24], equilibrium thermochemistry [@Pos211] [@Tan241], depletion-driven thermochemistry [@Wal235], and species deposition and extraction [@Wal234] [@Wal212]. The present sensitivity study identifies influential parameters for subsequent detailed investigation. Published reference models provide common starting points for those calculations [@Giu232]."
         ),
         Paragraph(
             "The practical division of labour is by cost per design point. A MOOSE multiphysics "
@@ -528,22 +423,10 @@ def _conventions(out: Chapter) -> None:
         ),
         Heading(3, "Numbers, provenance, and citation"),
         Paragraph(
-            "A number in this report comes from one of three places, and the prose always says which. It "
-            "is computed by the platform at document build time, in which case the module and the call "
-            "are named. It is a literal in the platform's source, in which case the report says it is a "
-            "literal and gives the module that holds it. Or it is taken from a source, in which case it "
-            "carries a citation. The third case is the only one where a number in this report was typed "
-            "by a person, and it was typed into a bibliography entry rather than into a sentence."
+            "Reported quantities are identified as prescribed inputs, evaluated properties, or computed results. Prescribed inputs define the case. Property evaluations name the correlation and temperature. Computed results are accompanied by the governing model and numerical controls. Published sources are cited where they supply empirical data or established methods."
         ),
         Paragraph(
-            "Property values are a special case of the first, and they carry more. A property evaluation "
-            "returns a value, a one-sigma band, the temperature window in which the correlation is "
-            "stated to apply, and a source string. The source string resolves to a bibliography entry "
-            "through the registry described in section 4.4, so a property table in this report can be "
-            "audited row by row back to a publication. Where a value has no external source the source "
-            "column says so, and that is a deliberate signal rather than an oversight: a reader "
-            "comparing a FLiBe result with a chloride result can see from the source column alone that "
-            "the two are not the same kind of answer."
+            "A property estimate includes a central value, a stated standard deviation, a temperature range, and a source. The property tables retain these descriptors. Preliminary estimates are labeled explicitly. This convention allows the reader to distinguish differences in material evidence from differences in numerical resolution."
         ),
         Paragraph(
             "Citations are Word bibliography fields rather than typed text, so the reference list at the "
@@ -554,12 +437,7 @@ def _conventions(out: Chapter) -> None:
         ),
         Heading(3, "Code identifiers and cross-references"),
         Paragraph(
-            "Module names, class names, function names, field names, file paths, and test identifiers are "
-            "set in a monospaced face, for example `msr_em.step4_engine`, `KineticsBasis`, "
-            "`flowing_beta_eff`, and `tests/test_step3_analysis.py::test_precursor_drift_reduces_beta`. "
-            "A test is always named by its full pytest node identifier, so that a reader can run it. "
-            "Where the report says a quantity is verified, the named test is the verification, and "
-            "chapter 12 collects all of them."
+            "Mathematical symbols are defined at their first use and collected in Appendix A. Equations are numbered within each chapter. Tables state units and the conditions at which properties or results are evaluated. Computational procedures are described by their mathematical operations. Published sources are cited for empirical data and established correlations."
         ),
         Paragraph(
             "Equations, figures, and tables are numbered within the chapter, so the third equation of "
@@ -573,24 +451,10 @@ def _conventions(out: Chapter) -> None:
         ),
         Heading(3, "Status symbols"),
         Paragraph(
-            "Capability status is reported with a fixed vocabulary, used identically in this report and "
-            "in the repository's `STATUS.md`. A capability verified by a named unit test is reported as "
-            "verified by unit test. One verified end to end across modules is reported as verified by "
-            "integration test. One that reproduces a published experimental or analytical result within a "
-            "stated tolerance is reported as reproducing a benchmark. One that is implemented but "
-            "known-incomplete is reported as partial, with the gap stated. One that runs and is "
-            "self-consistent but that no external source confirms is reported as unvalidated. One that is "
-            "not implemented is reported as absent, and absent capabilities are listed rather than "
-            "omitted so their absence is not mistaken for presence."
+            "Verification claims refer to a stated reference problem, observable, and error measure. Analytical agreement, convergence under refinement, and comparison with measured data provide different forms of evidence. Chapter 12 identifies the comparisons performed in this study. Appendices E and F provide the corresponding definitions and numerical values."
         ),
         Paragraph(
-            "The distinction between unvalidated and benchmark-reproducing is the important one, and most "
-            "of the physics in this platform is in the first category today. A result that is unvalidated "
-            "is not a result that is wrong. It is a result for which the report can state the equations "
-            "solved, the closure correlations used, the numerical method, the conservation residual, and "
-            "the tests that hold the implementation, but cannot point to a measurement that agrees with "
-            "it. Chapter 12 states which capability is in which category and names, for each unvalidated "
-            "one, the specific benchmark that would move it."
+            "Analytical verification and experimental comparison address distinct questions. The present controlled studies establish agreement with mathematical references for the stated cases. An experimental comparison additionally requires matched geometry, composition, operating history, and measurement uncertainty. Chapter 12 describes the evidence used for the reported numerical results."
         ),
     )
 
@@ -645,11 +509,11 @@ def _organization(out: Chapter) -> None:
         ),
         Paragraph(
             "Chapter 12 gives the verification and validation status, and describes the machine-checked "
-            "claim surface that produces it. Chapter 13 carries one design through every capability in "
+            "independent reference problems. Chapter 13 carries one design through every capability in "
             "order and reports the result of each step, and it is the chapter to read first if time is "
             "short. Chapter 14 states what is complete, what is not, and what the next phase requires. "
             "The appendices hold the nomenclature, the full property tables, the scenario catalogue, the "
-            "generated hazard and operability matrix, the verification records, the claim surface, the "
+            "generated hazard and operability matrix, the verification specifications, detailed numerical results, the "
             "default scope and synthesized design package, and the numerical method parameters."
         ),
         Figure(
@@ -681,30 +545,19 @@ def _organization(out: Chapter) -> None:
 
 
 def _inventory_table() -> Table:
-    """Package sizes, measured by walking the source tree at build time."""
-    inventory = _module_inventory()
-    rows = [
-        [Cell(f"`{name}`"), Cell(str(modules), align="center"), Cell(f"{lines:,}", align="right")]
-        for name, modules, lines in inventory
-    ]
-    rows.append(
-        [
-            Cell("Total", bold=True),
-            Cell(str(sum(modules for _, modules, _ in inventory)), align="center", bold=True),
-            Cell(f"{sum(lines for _, _, lines in inventory):,}", align="right", bold=True),
-        ]
-    )
     return Table(
-        caption=(
-            "Size of the platform's Python source, measured by walking `src/` while this document was "
-            "built. Subpackages of `msr_em` are reported separately. The line count includes "
-            "documentation strings, which in this codebase carry the design rationale and are a "
-            "substantial fraction of the total."
-        ),
-        header=[Cell("Package"), Cell("Modules", align="center"), Cell("Source lines", align="right")],
-        rows=rows,
+        caption="Physical and numerical model hierarchy.",
+        header=[Cell("Model"), Cell("Primary input"), Cell("Principal output")],
+        rows=[
+            [Cell("Design synthesis"), Cell("Power and architecture"), Cell("Dimensions and inventories")],
+            [Cell("Material properties"), Cell("Composition and temperature"), Cell("Transport and storage coefficients")],
+            [Cell("Reactor kinetics"), Cell("Reactivity and flow"), Cell("Power and precursor distribution")],
+            [Cell("Thermal hydraulics"), Cell("Heat sources and geometry"), Cell("Temperature, pressure loss, and flow")],
+            [Cell("Plant geometry"), Cell("Equipment dimensions and topology"), Cell("Three-dimensional component and pipe arrangement")],
+            [Cell("Hazard analysis"), Cell("Operating modes and deviations"), Cell("Structured event and safeguard assessment")],
+        ],
         label="ch01_inventory",
-        column_widths=[5160, 2100, 2100],
+        column_widths=[2600, 3300, 3460],
     )
 
 
@@ -715,30 +568,30 @@ def _reference_case_table() -> Table:
     intent = scope.intent
     boundary = scope.model_boundary
     rows = [
-        ("Thermal power", f"{variant.target_power_mwth:.0f} MW", "`design_variant.target_power_mwth`"),
-        ("Power class", f"`{variant.power_class}`", "`design_variant.power_class`"),
-        ("Fuel form", f"`{variant.fuel_form}`", "`design_variant.fuel_form`"),
-        ("Salt family", f"`{variant.salt_family}`", "`design_variant.salt_family`"),
-        ("Salt system", f"`{variant.salt_system}`", "`design_variant.salt_system`"),
+        ("Thermal power", f"{variant.target_power_mwth:.0f} MW", "target power mwth"),
+        ("Power class", f"{variant.power_class}", "power class"),
+        ("Fuel form", f"{variant.fuel_form}", "fuel form"),
+        ("Salt family", f"{variant.salt_family}", "salt family"),
+        ("Salt system", f"{variant.salt_system}", "salt system"),
         (
             "Lithium basis",
-            f"`{variant.isotopic_basis.lithium_basis}`",
-            "`design_variant.isotopic_basis.lithium_basis`",
+            f"{variant.isotopic_basis.lithium_basis}",
+            "isotopic basis lithium basis",
         ),
-        ("Neutron spectrum", f"`{variant.neutron_spectrum}`", "`design_variant.neutron_spectrum`"),
-        ("Moderator", f"`{variant.moderator}`", "`design_variant.moderator`"),
-        ("Primary configuration", f"`{variant.primary_configuration}`", "`design_variant.primary_configuration`"),
-        ("Intermediate loop", f"`{variant.intermediate_loop}`", "`design_variant.intermediate_loop`"),
-        ("Power conversion", f"`{variant.power_conversion}`", "`design_variant.power_conversion`"),
-        ("Drain system", f"`{variant.drain_system}`", "`design_variant.drain_system`"),
-        ("Online processing", f"`{variant.online_processing}`", "`design_variant.online_processing`"),
-        ("Decision context", f"`{intent.decision_context}`", "`intent.decision_context`"),
-        ("Lifecycle phase", f"`{intent.lifecycle_phase}`", "`intent.lifecycle_phase`"),
-        ("Analysis posture", f"`{intent.analysis_posture}`", "`intent.analysis_posture`"),
-        ("Spatial fidelity", f"`{boundary.spatial_fidelity}`", "`model_boundary.spatial_fidelity`"),
-        ("Coupling level", f"`{boundary.coupling_level}`", "`model_boundary.coupling_level`"),
-        ("Temporal fidelity", f"`{boundary.temporal_fidelity}`", "`model_boundary.temporal_fidelity`"),
-        ("Modeled domains", "; ".join(f"`{item}`" for item in boundary.modeled_domains), "`model_boundary.modeled_domains`"),
+        ("Neutron spectrum", f"{variant.neutron_spectrum}", "neutron spectrum"),
+        ("Moderator", f"{variant.moderator}", "moderator"),
+        ("Primary configuration", f"{variant.primary_configuration}", "primary configuration"),
+        ("Intermediate loop", f"{variant.intermediate_loop}", "intermediate loop"),
+        ("Power conversion", f"{variant.power_conversion}", "power conversion"),
+        ("Drain system", f"{variant.drain_system}", "drain system"),
+        ("Online processing", f"{variant.online_processing}", "online processing"),
+        ("Decision context", f"{intent.decision_context}", "decision context"),
+        ("Lifecycle phase", f"{intent.lifecycle_phase}", "lifecycle phase"),
+        ("Analysis posture", f"{intent.analysis_posture}", "analysis posture"),
+        ("Spatial fidelity", f"{boundary.spatial_fidelity}", "spatial fidelity"),
+        ("Coupling level", f"{boundary.coupling_level}", "coupling level"),
+        ("Temporal fidelity", f"{boundary.temporal_fidelity}", "temporal fidelity"),
+        ("Modeled domains", "; ".join(f"{item}" for item in boundary.modeled_domains), "modeled domains"),
     ]
     return Table(
         caption=(
@@ -810,20 +663,17 @@ def _tool_relationship_table() -> Table:
         (
             "Geometry",
             "Parametric solid model with neutral export",
-            "Produces the layout and the solid bodies. A mesh for analysis is generated downstream from "
-            "the exported geometry.",
+            "Produces the layout and the solid bodies. A mesh for analysis is generated downstream from the exported geometry.",
         ),
         (
             "Property data",
             "Registry over published correlations",
-            "Reuses the published correlations and their stated ranges [@Mst23] [@Soh10] [@Rom17]. No "
-            "new correlation is fitted.",
+            "Reuses the published correlations and their stated ranges [@Mst23] [@Soh10] [@Rom17]. No new correlation is fitted.",
         ),
         (
             "Hazard identification",
             "Generated guideword deviation study",
-            "Produces the deviation set and a frequency classification. It does not produce a "
-            "probabilistic risk assessment.",
+            "Produces the deviation set and a frequency classification. It does not produce a probabilistic risk assessment.",
         ),
         (
             "Benchmarking",

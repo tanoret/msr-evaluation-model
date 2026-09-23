@@ -72,12 +72,8 @@ class TestStructuralValidity:
         assert justification is not None
         assert justification.get(f"{{{M}}}val") == "center"
 
-    def test_runs_carry_the_templates_cambria_math_at_ten_point(self) -> None:
-        """The template's math runs are Cambria Math at ``w:sz`` 20 with ``w:szCs`` 22.
-
-        Matching this exactly is what makes a generated equation indistinguishable from one the report
-        author typed in Word, which is the whole point of emitting native OMML rather than a picture.
-        """
+    def test_inline_math_uses_cambria_math_at_body_size(self) -> None:
+        """Inline math uses 11 point type with consistent complex-script sizing."""
         root = parse(latex_to_omml("x"))
         fonts = root.find(f".//{{{W}}}rFonts")
         size = root.find(f".//{{{W}}}sz")
@@ -85,13 +81,47 @@ class TestStructuralValidity:
         assert fonts is not None and size is not None and complex_size is not None
         assert fonts.get(f"{{{W}}}ascii") == "Cambria Math"
         assert fonts.get(f"{{{W}}}hAnsi") == "Cambria Math"
-        assert size.get(f"{{{W}}}val") == "20"
+        assert size.get(f"{{{W}}}val") == "22"
         assert complex_size.get(f"{{{W}}}val") == "22"
 
     def test_font_size_is_configurable_and_complex_size_tracks_it(self) -> None:
         root = parse(latex_to_omml("x", half_points=24))
         assert root.find(f".//{{{W}}}sz").get(f"{{{W}}}val") == "24"  # type: ignore[union-attr]
-        assert root.find(f".//{{{W}}}szCs").get(f"{{{W}}}val") == "26"  # type: ignore[union-attr]
+        assert root.find(f".//{{{W}}}szCs").get(f"{{{W}}}val") == "24"  # type: ignore[union-attr]
+
+    def test_aligned_rows_preserve_alignment_markers(self) -> None:
+        fragment = latex_to_omml(r"\begin{aligned} x &= 1 \\ y &= 2 \end{aligned}")
+        assert math_text(fragment) == "x=1y=2"
+        alignments = parse(fragment).findall(f".//{tag('mcJc')}")
+        assert [x.get(f"{{{M}}}val") for x in alignments] == ["right", "left"]
+
+    def test_intentionally_blank_math_arguments_survive_word_whitespace_cleanup(self) -> None:
+        for source in (r"{}^{235}U", r"\begin{aligned} x &= a \\ &= b \end{aligned}"):
+            fragment = latex_to_omml(source)
+            assert "\u200b" not in fragment
+            root = parse(fragment)
+            for operand in root.findall(f".//{tag('e')}"):
+                assert any(run.text for run in operand.iter(tag("t")))
+            assert "\u00a0" in fragment
+
+    def test_nary_operand_is_inside_the_operator_and_never_empty(self) -> None:
+        root = parse(latex_to_omml(r"\sum_{i=1}^{N} \lambda_i C_i + q"))
+        operand = root.find(f".//{tag('nary')}/{tag('e')}")
+        assert ''.join(n.text or '' for n in operand.iter(tag('t'))) == "λiCi"
+
+    def test_power_on_trigonometric_function_does_not_leave_an_empty_argument(self) -> None:
+        root = parse(latex_to_omml(r"\cos^2(\pi z / H)"))
+        assert root.find(f".//{tag('fName')}/{tag('sSup')}") is not None
+        operand = root.find(f".//{tag('func')}/{tag('e')}")
+        assert ''.join(n.text or '' for n in operand.iter(tag('t'))) == "πz/H"
+
+    def test_cases_row_spacing_never_becomes_mathematical_text(self) -> None:
+        fragment = latex_to_omml(r"\begin{cases} x & x>0 \\[4pt] 0 & x\le 0 \end{cases}")
+        assert "4pt" not in math_text(fragment)
+        assert math_text(fragment) == "xx>00x≤0"
+
+    def test_structural_controls_do_not_force_italic_operators(self) -> None:
+        assert "<w:i" not in latex_to_omml(r"\frac{\mathrm{Re}}{2}")
 
     def test_run_properties_helper_matches_what_the_compiler_emits(self) -> None:
         """Prose runs adjacent to inline math have to use the same ``w:rPr`` or the size visibly jumps."""
@@ -254,13 +284,13 @@ class TestStructures:
         assert beginning is not None and beginning.get(f"{{{M}}}val") == "{"
         assert end is not None and end.get(f"{{{M}}}val") == ""
 
-    def test_aligned_becomes_an_equation_array(self) -> None:
+    def test_aligned_becomes_a_matrix_with_aligned_columns(self) -> None:
         fragment = latex_to_omml(r"\begin{aligned} a &= b \\ c &= d \end{aligned}")
-        assert count(fragment, "eqArr") == 1
+        assert count(fragment, "m") == 1
         root = parse(fragment)
-        array = root.find(f".//{tag('eqArr')}")
+        array = root.find(f".//{tag('m')}")
         assert array is not None
-        assert len(array.findall(tag("e"))) == 2
+        assert len(array.findall(tag("mr"))) == 2
 
     def test_accents_attach_a_combining_mark(self) -> None:
         fragment = latex_to_omml(r"\dot{m}")

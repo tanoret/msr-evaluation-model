@@ -176,6 +176,23 @@ class BoundingBox:
             return self
         return BoundingBox(minimum=np.minimum(self.minimum, other.minimum), maximum=np.maximum(self.maximum, other.maximum))
 
+    def clearance_to(self, other: BoundingBox) -> float:
+        """Shortest distance between two axis-aligned envelopes, in metres.
+
+        A zero result means the envelopes touch or intersect. Empty boxes have
+        no physical clearance, so they are rejected instead of giving a number.
+        """
+        if self.is_empty or other.is_empty:
+            raise ValueError("clearance requires two nonempty bounding boxes")
+        gaps = np.maximum(np.maximum(other.minimum - self.maximum, self.minimum - other.maximum), 0.0)
+        return float(np.linalg.norm(gaps))
+
+    def intersects(self, other: BoundingBox) -> bool:
+        """Whether two closed envelopes touch or intersect on every axis."""
+        if self.is_empty or other.is_empty:
+            return False
+        return bool(np.all(self.maximum >= other.minimum) and np.all(other.maximum >= self.minimum))
+
     @classmethod
     def union(cls, boxes: Iterable[BoundingBox]) -> BoundingBox:
         result = cls()

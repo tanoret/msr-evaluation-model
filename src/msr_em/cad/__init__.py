@@ -1,58 +1,19 @@
-"""Parametric solid geometry and CAD export for a synthesised MSR plant design.
+"""Parametric geometry, conceptual plant arrangement, and CAD export.
 
-What this package replaces
---------------------------
-:mod:`msr_em.cad_viz` draws a plant with ``go.Mesh3d`` primitives tessellated at a hardcoded 24
-segments (``_add_cylinder(..., resolution: int = 24, ...)``), positions components from a table of
-literal coordinates per system zone, and sizes every one of them from two constants:
-``radius = 2.0 if comp.kind == "reactor_vessel" else 1.1`` and
-``height = 10.0 if comp.kind == "reactor_vessel" else 5.0``. Interfaces are drawn as
-``go.Scatter3d`` lines between component centroids. The result is a picture. It is not a model: the
-numbers in it do not come from the design, nothing is watertight, nothing has a wall, and nothing can
-be exported.
+Component dimensions retain their source or an explicit ``assumed_`` basis.
+The default arrangement groups equipment into process and service areas. Reactor
+parts share their host vessel location. Drain equipment occupies a lower cell.
+Open building cutaways provide spatial context and are included in exports.
 
-This package produces solids instead:
+Physical pipes join nozzle coordinates through orthogonal routes checked against
+independent equipment envelopes. Functional and internal connections retain their
+interface records without external pipe geometry. Full solid interference and
+pipe-to-pipe checks are separate from this envelope routing check.
 
-:mod:`~msr_em.cad.primitives`
-    Watertight, outward-oriented triangle meshes with a ``segments`` parameter that actually refines.
-    :meth:`~msr_em.cad.primitives.Mesh.volume` on a cylinder converges on ``pi r^2 h`` as O(segments^-2),
-    and :attr:`~msr_em.cad.primitives.Mesh.is_closed` /
-    :attr:`~msr_em.cad.primitives.Mesh.euler_characteristic` make watertightness a checkable property
-    rather than an assumption.
-
-:mod:`~msr_em.cad.geometry`
-    :class:`~msr_em.cad.geometry.ComponentGeometry` sizes a solid from the
-    :class:`~msr_em.models.ComponentSpec` that describes it: bore from ``nominal_flow_kg_s`` and the
-    salt density out of :mod:`msr_em.properties`, internal volume from flow and residence time, wall
-    thickness from ``design_pressure_bar_g``. Every dimension carries a string in
-    :attr:`~msr_em.cad.geometry.ComponentGeometry.dimension_basis` saying where it came from, and
-    anything not derived from the design is prefixed ``assumed_``, following the ``method:`` convention
-    in ``properties/data/salts.yaml``. Vessels are shells with a real wall, not solid slugs.
-
-:mod:`~msr_em.cad.assembly`
-    :class:`~msr_em.cad.assembly.PlantAssembly` lays the components out using
-    :meth:`~msr_em.topology.PlantTopology.primary_loop_flow_order`, so the loop is physically
-    sequential, and routes pipe between the actual nozzle positions with
-    :func:`~msr_em.cad.primitives.pipe_along_path` -- every run starts exactly on its source port and
-    ends exactly on its target port, which a centroid-to-centroid line cannot claim.
-
-:mod:`~msr_em.cad.export_stl` and :mod:`~msr_em.cad.export_step`
-    Binary/ASCII STL, and an ISO 10303-21 exchange file declaring the AP242 schema with one product per
-    named solid under a top-level assembly product.
-
-What this package still is not
-------------------------------
-* **No boolean modeller.** Shells are built by merging an inverted inner surface inside an outer one,
-  which gives the right volume and stays watertight but cannot cut a nozzle penetration through a wall.
-  Nozzles are *ports* -- positions, directions and bores -- not holes in the geometry.
-* **Faceted, not analytic.** The STEP output is planar ``ADVANCED_FACE`` over ``POLY_LOOP``, so a
-  cylindrical shell exports as an n-sided prism, not a ``CYLINDRICAL_SURFACE``. See
-  :mod:`msr_em.cad.export_step` for the full statement of what that costs.
-* **No clash detection.** The layout spaces equipment on rings with clearances; it does not prove that
-  two solids fail to intersect, and it does not route pipe around obstructions.
-* **Most dimensions are still assumptions.** The default package yields roughly three quarters of its
-  dimensions prefixed ``assumed_``. :func:`~msr_em.cad.export_step.assembly_dimension_report` prints
-  that ratio at the top of the report precisely so the number is never in doubt.
+The viewer and dimensioned plan use the same assembly as the faceted STEP and STL
+exporters. STEP references are validated before delivery. Shells and arrangement
+envelopes are closed triangle surfaces. Nozzle penetrations require further solid
+modeling. Legacy radial placement remains available through ``LayoutOptions``.
 """
 
 from __future__ import annotations

@@ -4175,6 +4175,19 @@ def synthesize_design(scope: ScopeV1, detail_level: str = "minimal") -> PlantDes
     interfaces, topology_assumptions = _complete_topology(components, interfaces, "generated_estimate")
     assumptions = [*assumptions, *topology_assumptions]
 
+    # Components at expanded detail levels can activate additional subsystems.
+    # Register them before building views and exports so all consumers share the
+    # same system inventory, including imported scope combinations.
+    declared = {system.system_id for system in systems}
+    for system_id in sorted({component.system_id for component in components} - declared):
+        systems.append(SystemSpec(
+            system_id=system_id,
+            name=system_id.replace("_", " ").title(),
+            category="process" if "piping" in system_id else "plant support",
+            description=f"Equipment and interfaces belonging to {system_id.replace('_', ' ')}.",
+            basis=_basis("generated_estimate", "Activated by the synthesized component inventory.", []),
+        ))
+
     instruments = _instruments(scope, defaults)
     control_loops, trips, control_narrative = _controls(scope, defaults)
     modes, startup_sequence, shutdown_sequence = _modes(scope)

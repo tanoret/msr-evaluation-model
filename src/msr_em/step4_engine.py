@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import brentq
 
 from msr_scope_v1 import ScopeV1
 
@@ -371,7 +372,7 @@ def synthesize_step4_basis(scope: ScopeV1, package: PlantDesignPackage, step3_bu
     intermediate_temp = _nominal_intermediate_temp(scope, primary_temp)
     bop_temp = _nominal_bop_temp(scope, intermediate_temp)
     solidus_c, liquidus_c = _solidus_liquidus(scope)
-    primary_props = _salt_properties(scope.design_variant.salt_family, primary_temp)
+    primary_props = _salt_properties(scope.design_variant.salt_family, primary_temp, scope.design_variant.salt_system)
     secondary_props = _salt_properties(scope.design_variant.salt_family, max(bop_temp, 430.0))
 
     power_scale = max(nominal_power / 10.0, 1.0)
@@ -777,30 +778,27 @@ def _decay_heat_fraction(time_after_trip_s: float) -> float:
 
 
 def _friction_factor(reynolds: float, roughness_mm: float = 0.0, diameter_m: float = 0.0) -> float:
-    """Darcy friction factor, using Haaland (1983) in the turbulent branch.
-
-    ``roughness_mm`` and ``diameter_m`` are now consumed. ``HydraulicLoopSpec.roughness_mm`` was
-    populated by the synthesiser and then never read, so surface finish could not influence pressure
-    drop at all: an as-cast pipe and an electropolished one predicted identical pumping power.
-
-    Haaland is an explicit approximation to the implicit Colebrook-White equation, chosen over
-    Colebrook because it needs no iteration and agrees with it to within about 2 % across the whole
-    turbulent range -- far inside the uncertainty of the salt viscosity that feeds Re. Both branches
-    are blended across the transition band so the factor is continuous.
-    """
+    """Darcy factor with a converged Colebrook turbulent branch and continuous transition."""
     re = max(abs(float(reynolds)), 1.0)
     laminar = 64.0 / re
 
     def turbulent(re_value: float) -> float:
-        relative_roughness = 0.0
-        if diameter_m > 0.0 and roughness_mm > 0.0:
-            relative_roughness = (roughness_mm / 1000.0) / diameter_m
-        inner = (6.9 / re_value) + (relative_roughness / 3.7) ** 1.11
-        # Haaland: 1/sqrt(f) = -1.8 log10[ 6.9/Re + (eps/3.7D)^1.11 ]
-        root = -1.8 * log10(max(inner, 1.0e-300))
-        if root <= 0.0:  # only reachable for absurd roughness; fall back to the fully-rough limit
-            return 0.1
-        return float(1.0 / root**2)
+        relative_roughness = max(0.0, roughness_mm / 1000.0 / diameter_m) if diameter_m > 0.0 else 0.0
+        if relative_roughness >= 1.0:
+            raise ValueError("Pipe roughness must be smaller than its hydraulic diameter")
+        # Solve in x = 1/sqrt(f). Its residual is strictly increasing for x > 0.
+        a, b = relative_roughness / 3.7, 2.51 / re_value
+        x = -1.8 * log10(6.9 / re_value + (relative_roughness / 3.7) ** 1.11)
+        for _ in range(12):
+            residual = x + 2.0 * log10(a + b * x)
+            if abs(residual) < 2e-13:
+                return 1.0 / x**2
+            derivative = 1.0 + 2.0 * b / (np.log(10.0) * (a + b * x))
+            trial = x - residual / derivative
+            x = trial if trial > 0 else 0.5 * x
+        # Bracketing protects the rare case where Newton has not converged.
+        x = brentq(lambda value: value + 2.0 * log10(a + b * value), 1e-12, 100.0, xtol=1e-13)
+        return 1.0 / x**2
 
     if re <= _RE_LAMINAR:
         return float(laminar)
@@ -890,7 +888,9 @@ def _regime(
     nu_forced = _nusselt_forced(reynolds, props.prandtl)
     nu_natural = _nusselt_natural(rayleigh, props.prandtl)
     nu_mixed = (nu_forced**3 + nu_natural**3) ** (1.0 / 3.0)
-    pressure_drop_bar = (ff * loop.length_m / max(diameter, 1e-6) * 0.5 * rho * velocity**2 * pressure_loss_multiplier) / 1.0e5
+    distributed_drop = _distributed_pressure_loss(loop, props, abs(velocity)) * pressure_loss_multiplier
+    local_drop = loop.local_loss_coefficient * 0.5 * rho * velocity**2 * pressure_loss_multiplier
+    pressure_drop_bar = (distributed_drop + local_drop) / 1.0e5
     buoyancy_head_bar = (rho * G_M_S2 * props.thermal_expansion_1_k * max(delta_t_c, 0.0) * loop.elevation_change_m) / 1.0e5
     if richardson < 0.10 and reynolds > 4000.0:
         regime_name = "forced"
@@ -910,21 +910,78 @@ def _regime(
         "nu_mixed": nu_mixed,
         "friction_factor": ff,
         "pressure_drop_bar": pressure_drop_bar,
+        "distributed_pressure_drop_bar": distributed_drop / 1.0e5,
+        "local_pressure_drop_bar": local_drop / 1.0e5,
         "buoyancy_head_bar": buoyancy_head_bar,
         "regime": regime_name,
     }
 
 
+def _distributed_pressure_loss(loop: HydraulicLoopSpec, props: SaltPropertyState, velocity: float) -> float:
+    """Distributed loss in Pa, including the exact continuous zero-flow limit."""
+    speed = abs(velocity)
+    re = props.density_kg_m3 * speed * loop.hydraulic_diameter_m / props.viscosity_pa_s
+    if re <= _RE_LAMINAR:
+        return 32.0 * props.viscosity_pa_s * loop.length_m * speed / loop.hydraulic_diameter_m**2
+    return (
+        _friction_factor(re, loop.roughness_mm, loop.hydraulic_diameter_m)
+        * loop.length_m
+        / loop.hydraulic_diameter_m
+        * 0.5
+        * props.density_kg_m3
+        * speed**2
+    )
+
+
 def _natural_circulation_flow(loop: HydraulicLoopSpec, props: SaltPropertyState, delta_t_c: float, multiplier: float) -> float:
-    if delta_t_c <= 0.0:
+    """Solve buoyancy = distributed + local losses at the unknown Reynolds number."""
+    if multiplier <= 0.0 or not np.isfinite(multiplier):
+        raise ValueError("pressure loss multiplier must be finite and positive")
+    if delta_t_c <= 0.0 or loop.elevation_change_m <= 0.0 or not loop.active:
         return 0.0
     density = props.density_kg_m3
-    buoyancy = density * G_M_S2 * props.thermal_expansion_1_k * delta_t_c * max(loop.elevation_change_m, 0.1)
-    re_guess = max(400.0, density * 0.2 * loop.hydraulic_diameter_m / max(props.viscosity_pa_s, 1e-6))
-    ff = _friction_factor(re_guess, loop.roughness_mm, loop.hydraulic_diameter_m)
-    loss_coeff = max(0.6, (ff * loop.length_m / max(loop.hydraulic_diameter_m, 1e-6) + 2.5) * multiplier)
-    velocity = sqrt(max(2.0 * buoyancy / max(density * loss_coeff, 1e-9), 0.0))
-    return density * loop.flow_area_m2 * velocity
+    buoyancy = density * G_M_S2 * props.thermal_expansion_1_k * delta_t_c * loop.elevation_change_m
+    if buoyancy <= 0.0:
+        return 0.0
+
+    def residual(velocity: float) -> float:
+        losses = _distributed_pressure_loss(loop, props, velocity) + loop.local_loss_coefficient * 0.5 * density * velocity**2
+        return multiplier * losses - buoyancy
+
+    high = max(loop.nominal_flow_kg_s / (density * loop.flow_area_m2), 0.01)
+    for _ in range(80):
+        if residual(high) >= 0.0:
+            break
+        high *= 2.0
+    else:
+        raise ValueError("natural-circulation pressure balance could not be bracketed")
+    velocity = brentq(residual, 0.0, high, xtol=1e-13, rtol=1e-12)
+    return float(density * loop.flow_area_m2 * velocity)
+
+
+def _film_at_state(loop: HydraulicLoopSpec, props: SaltPropertyState, flow: float, delta_t: float) -> float:
+    regime = _regime(loop, props, flow, delta_t, 1.0)
+    return float(regime["nu_mixed"]) * props.conductivity_w_m_k / loop.hydraulic_diameter_m
+
+
+def _updated_surface_ua(surface: HeatTransferSurface, hot_ratio: float, cold_ratio: float = 1.0) -> float:
+    """Update fluid films at fixed area and wall geometry; return conductance in MW/K."""
+    if hot_ratio <= 0.0 or cold_ratio <= 0.0:
+        raise ValueError("film coefficient ratios must be positive")
+    updated = surface.model_copy(
+        update={
+            "hot_side_h_w_m2_k": surface.hot_side_h_w_m2_k * hot_ratio,
+            "cold_side_h_w_m2_k": surface.cold_side_h_w_m2_k * cold_ratio,
+        }
+    )
+    return _series_ua_mw_per_k(updated)
+
+
+def _relaxation_step(initial: float, target: float, dt_s: float, time_constant_s: float) -> float:
+    """Exact frozen-target solution of a first-order relaxation law."""
+    if dt_s < 0 or time_constant_s <= 0:
+        raise ValueError("Nonnegative duration and positive relaxation time required")
+    return float(initial + (target - initial) * (-np.expm1(-dt_s / time_constant_s)))
 
 
 def _flow_target(
@@ -942,10 +999,12 @@ def _flow_target(
             1e-6,
         ),
         delta_t_c,
-        config.hydraulics.pressure_loss_multiplier,
+        config.hydraulics.pressure_loss_multiplier * config.hydraulics.friction_multiplier,
     )
     natural = (
-        _natural_circulation_flow(loop, props, delta_t_c, config.hydraulics.pressure_loss_multiplier)
+        _natural_circulation_flow(
+            loop, props, delta_t_c, config.hydraulics.pressure_loss_multiplier * config.hydraulics.friction_multiplier
+        )
         if config.hydraulics.enable_natural_circulation
         else 0.0
     )
@@ -1157,6 +1216,10 @@ def run_step4_analysis(
 ) -> Step4ExecutionBundle:
     config = config or build_step4_default_config(scope)
     basis = _basis if _basis is not None else synthesize_step4_basis(scope, package, step3_bundle=step3_bundle)
+    basis = basis.model_copy(deep=True)
+    for loop in (basis.primary_loop, basis.intermediate_loop, basis.secondary_loop):
+        if loop is not None:
+            loop.roughness_mm *= config.hydraulics.roughness_multiplier
     state = _initial_state(basis, config)
     event_log: list[dict[str, Any]] = []
     warnings: list[str] = []
@@ -1171,6 +1234,16 @@ def run_step4_analysis(
     mech_rows: list[dict[str, Any]] = []
     energy_rows: list[dict[str, Any]] = []
 
+    paths = {path.path_id: path for path in basis.heat_paths}
+
+    def reference_film(loop: HydraulicLoopSpec, props: SaltPropertyState) -> float:
+        nominal_loop = loop.model_copy(update={"roughness_mm": loop.roughness_mm / config.hydraulics.roughness_multiplier})
+        return _film_at_state(nominal_loop, props, loop.nominal_flow_kg_s, loop.nominal_delta_t_c)
+
+    reference_primary_film = reference_film(basis.primary_loop, basis.primary_properties)
+    reference_intermediate_film = reference_film(basis.intermediate_loop or basis.secondary_loop, basis.secondary_properties)
+    reference_secondary_film = reference_film(basis.secondary_loop, basis.secondary_properties)
+
     steps = int(config.thermal.end_time_s / config.thermal.dt_s) + 1
     output_stride = max(1, int(config.thermal.output_stride))
 
@@ -1178,7 +1251,7 @@ def run_step4_analysis(
         time_s = step_index * config.thermal.dt_s
         state.time_s = time_s
 
-        primary_props = _salt_properties(scope.design_variant.salt_family, state.core_temp_c)
+        primary_props = _salt_properties(scope.design_variant.salt_family, state.core_temp_c, scope.design_variant.salt_system)
         secondary_props = _salt_properties(scope.design_variant.salt_family, max(state.bop_temp_c, basis.solidus_c + 20.0))
 
         scenario_data = _scenario_effects(basis, config, state, time_s, event_log)
@@ -1224,7 +1297,10 @@ def run_step4_analysis(
             intermediate_target = sqrt(
                 intermediate_target**2
                 + _natural_circulation_flow(
-                    basis.intermediate_loop, secondary_props, delta_t_primary * 0.7, config.hydraulics.pressure_loss_multiplier
+                    basis.intermediate_loop,
+                    secondary_props,
+                    delta_t_primary * 0.7,
+                    config.hydraulics.pressure_loss_multiplier * config.hydraulics.friction_multiplier,
                 )
                 ** 2
             )
@@ -1239,9 +1315,9 @@ def run_step4_analysis(
 
         tau_primary = 16.0 if float(scenario_data["pump_availability"]) > 0.25 else 42.0
         tau_secondary = 20.0 if float(scenario_data["sink_availability"]) > 0.25 else 50.0
-        state.primary_flow_kg_s += (primary_target - state.primary_flow_kg_s) * config.thermal.dt_s / tau_primary
-        state.intermediate_flow_kg_s += (intermediate_target - state.intermediate_flow_kg_s) * config.thermal.dt_s / 20.0
-        state.secondary_flow_kg_s += (secondary_target - state.secondary_flow_kg_s) * config.thermal.dt_s / tau_secondary
+        state.primary_flow_kg_s = _relaxation_step(state.primary_flow_kg_s, primary_target, config.thermal.dt_s, tau_primary)
+        state.intermediate_flow_kg_s = _relaxation_step(state.intermediate_flow_kg_s, intermediate_target, config.thermal.dt_s, 20.0)
+        state.secondary_flow_kg_s = _relaxation_step(state.secondary_flow_kg_s, secondary_target, config.thermal.dt_s, tau_secondary)
         state.primary_flow_kg_s = max(0.0, state.primary_flow_kg_s)
         state.intermediate_flow_kg_s = max(0.0, state.intermediate_flow_kg_s)
         state.secondary_flow_kg_s = max(0.0, state.secondary_flow_kg_s)
@@ -1254,25 +1330,50 @@ def run_step4_analysis(
             state.natural_circ_established = True
             _append_event(event_log, time_s, "Natural circulation established")
 
-        flow_frac_primary = state.primary_flow_kg_s / max(basis.primary_loop.nominal_flow_kg_s, 1e-9)
-        flow_frac_intermediate = state.intermediate_flow_kg_s / max(
-            (basis.intermediate_loop.nominal_flow_kg_s if basis.intermediate_loop else basis.primary_loop.nominal_flow_kg_s), 1e-9
+        primary_regime = _regime(
+            basis.primary_loop,
+            primary_props,
+            state.primary_flow_kg_s,
+            delta_t_primary,
+            config.hydraulics.pressure_loss_multiplier * config.hydraulics.friction_multiplier,
         )
-        flow_frac_secondary = state.secondary_flow_kg_s / max(basis.secondary_loop.nominal_flow_kg_s, 1e-9)
-
-        primary_ua = next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "primary_to_intermediate")
-        intermediate_ua = next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "intermediate_to_bop")
-        sink_ua = next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "bop_to_sink")
-        primary_ua *= max(0.15, flow_frac_primary**0.75) * max(
-            0.10, 1.0 - config.hydraulics.fouling_fraction - float(scenario_data["leak_penalty"]) * 0.25
+        secondary_regime = _regime(
+            basis.secondary_loop,
+            secondary_props,
+            state.secondary_flow_kg_s,
+            delta_t_secondary,
+            config.hydraulics.pressure_loss_multiplier * config.hydraulics.friction_multiplier,
         )
-        intermediate_ua *= max(0.10, flow_frac_intermediate**0.80) if basis.intermediate_loop is not None else 0.0
-        sink_ua *= max(0.08, flow_frac_secondary**0.85) * max(0.05, float(scenario_data["sink_availability"]))
+        intermediate_props = _salt_properties(scope.design_variant.salt_family, state.intermediate_temp_c)
+        primary_film_ratio = (
+            _film_at_state(basis.primary_loop, primary_props, state.primary_flow_kg_s, delta_t_primary) / reference_primary_film
+        )
+        intermediate_film_ratio = (
+            _film_at_state(
+                basis.intermediate_loop or basis.secondary_loop, intermediate_props, state.intermediate_flow_kg_s, delta_t_primary * 0.7
+            )
+            / reference_intermediate_film
+        )
+        secondary_film_ratio = (
+            _film_at_state(basis.secondary_loop, secondary_props, state.secondary_flow_kg_s, delta_t_secondary) / reference_secondary_film
+        )
 
+        def dynamic_ua(path_id: str, hot_ratio: float, cold_ratio: float = 1.0) -> float:
+            path = paths[path_id]
+            return path.ua_mw_per_k if path.surface is None else _updated_surface_ua(path.surface, hot_ratio, cold_ratio)
+
+        primary_ua = dynamic_ua(
+            "primary_to_intermediate", primary_film_ratio, intermediate_film_ratio if basis.intermediate_loop else secondary_film_ratio
+        )
+        primary_ua *= max(0.10, 1.0 - config.hydraulics.fouling_fraction - float(scenario_data["leak_penalty"]) * 0.25)
+        intermediate_ua = (
+            dynamic_ua("intermediate_to_bop", intermediate_film_ratio, secondary_film_ratio) if basis.intermediate_loop else 0.0
+        )
+        sink_ua = dynamic_ua("bop_to_sink", secondary_film_ratio) * max(0.05, float(scenario_data["sink_availability"]))
         power_scale = basis.nominal_power_mwth
-        ua_core_graphite = next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "core_to_graphite")
-        ua_core_vessel = next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "core_to_vessel")
-        ua_graphite_vessel = next(path.ua_mw_per_k for path in basis.heat_paths if path.path_id == "graphite_to_vessel")
+        ua_core_graphite = dynamic_ua("core_to_graphite", primary_film_ratio)
+        ua_core_vessel = dynamic_ua("core_to_vessel", primary_film_ratio)
+        ua_graphite_vessel = paths["graphite_to_vessel"].ua_mw_per_k
         # The two ambient-loss conductances remain proportional to rated power, which has the same
         # dimensional problem as the pre-P2 exchanger UA: a reactor rated at twice the power does not
         # lose twice the heat through an unchanged insulated vessel. They are left here because
@@ -1383,8 +1484,11 @@ def run_step4_analysis(
             state.drain_open = True
             _append_event(event_log, time_s, "Drain path opened")
 
+        previous_drain_fraction = state.drain_frac
         if state.drain_open:
-            state.drain_frac += (1.0 - state.drain_frac) * config.thermal.dt_s / max(package.simulation_defaults.drain_time_constant_s, 1.0)
+            state.drain_frac = _relaxation_step(
+                state.drain_frac, 1.0, config.thermal.dt_s, max(package.simulation_defaults.drain_time_constant_s, 1.0)
+            )
             state.drain_frac = max(0.0, min(1.0, state.drain_frac))
             if state.drain_frac > 0.98:
                 _mark_once(state, event_log, "drain_complete", time_s, "Drain inventory nearly fully relocated")
@@ -1405,7 +1509,7 @@ def run_step4_analysis(
 
         q_core_gen = fission_power + decay_heat * (1.0 - 0.70 * state.drain_frac) + q_startup_heater
         q_drain_gen = decay_heat * 0.70 * state.drain_frac
-        drain_rate_frac_s = (state.drain_frac / max(config.thermal.dt_s, 1e-6)) if state.drain_open else 0.0
+        drain_rate_frac_s = (state.drain_frac - previous_drain_fraction) / config.thermal.dt_s
         q_relocation_to_drain = 0.0
         if state.drain_open:
             core_to_drain_delta = max(state.core_temp_c - state.drain_tank_temp_c, 0.0)
@@ -1625,6 +1729,14 @@ def run_step4_analysis(
                     "primary_ra": float(primary_regime["ra"]),
                     "primary_ri": float(primary_regime["ri"]),
                     "primary_nu": float(primary_regime["nu_mixed"]),
+                    "primary_ua_mw_per_k": primary_ua,
+                    "intermediate_ua_mw_per_k": intermediate_ua,
+                    "sink_ua_mw_per_k": sink_ua,
+                    "primary_film_ratio": primary_film_ratio,
+                    "intermediate_film_ratio": intermediate_film_ratio,
+                    "secondary_film_ratio": secondary_film_ratio,
+                    "primary_local_pressure_drop_bar": float(primary_regime["local_pressure_drop_bar"]),
+                    "primary_distributed_pressure_drop_bar": float(primary_regime["distributed_pressure_drop_bar"]),
                     "primary_buoyancy_head_bar": float(primary_regime["buoyancy_head_bar"]),
                     "primary_pressure_drop_bar": float(primary_regime["pressure_drop_bar"]),
                     "primary_regime": str(primary_regime["regime"]),
@@ -1668,6 +1780,7 @@ def run_step4_analysis(
                     "q_vessel_to_ambient_mw": q_vessel_to_ambient,
                     "q_drain_to_ambient_mw": q_drain_to_ambient,
                     "q_relocation_to_drain_mw": q_relocation_to_drain,
+                    "drain_mass_flow_kg_s": basis.primary_inventory_kg * drain_rate_frac_s,
                     "energy_imbalance_mw": energy_imbalance,
                 }
             )

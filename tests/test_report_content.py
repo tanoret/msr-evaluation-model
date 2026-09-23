@@ -595,3 +595,19 @@ class TestWritingTheDocument:
         monkeypatch.setattr(content, "build_report", broken)
         with pytest.raises(content.ReportError, match="NoSuchSource"):
             content.write(tmp_path / "broken.docx")
+
+
+def test_scientific_report_uses_no_local_implementation_references(report: Report) -> None:
+    """The delivered scientific text must stand independently of the checkout."""
+    pattern = re.compile(r"(?:\bmsr_em[./]|\bmsr_scope_v1|\bSTATUS\.md\b|\b[A-Za-z0-9_/]+\.py\b|\bpytest\b|/Users/|\btest_[a-z_]+)")
+    offending = [text for text in content._every_string(report) if pattern.search(text)]
+    assert not offending, "\n".join(offending)
+
+
+def test_report_states_second_order_scope_and_independent_references(report: Report) -> None:
+    prose = " ".join(content._every_string(report))
+    assert "matrix exponential" in prose
+    assert "scalar Schur complement" in prose
+    assert "complete plant calculation advances" in prose
+    assert "node capacitances are not recomputed" in prose
+    assert "experimental acceptance band" in prose
